@@ -162,6 +162,11 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 }
 .share-chip.public { color: var(--brass); border-color: #4a3c1d; font: 700 20px/1 var(--display); letter-spacing: 0.16em; }
 .status { flex: 1; font-size: 14px; color: var(--danger); text-align: center; }
+.status.quiet { color: var(--muted); }
+.net-retry {
+  min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2);
+  font: 600 14px/1 var(--ui); color: var(--text); cursor: pointer;
+}
 
 .stage {
   position: relative; flex: 1 1 auto; min-height: 220px; margin: 0 12px; padding: 0; border: 0;

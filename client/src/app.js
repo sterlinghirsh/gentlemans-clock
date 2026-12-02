@@ -3,9 +3,11 @@
 // interval, and nothing at all while the page is hidden.
 import * as M from './model.js';
 import * as net from './net.js';
+import { LINK_TEXT, createFreeze, reloadFor, atBreak, markReload } from './link.js';
 import { loadPrefs, savePrefs, wakeLock, unlockAudio, chime, buzz, canVibrate, canWakeLock } from './device.js';
 
 const LOCAL_KEY = 'localGame';
+const PAGE_BUILD = window.GC_BUILD || 'dev';
 const $ = (id) => document.getElementById(id);
 const views = ['home', 'newGame', 'joinError', 'game'];
 
@@ -18,6 +20,11 @@ let lastActive = null;    // guid of the player whose turn it was at the last re
 let editing = null;       // guid in the player sheet
 let editStart = null;     // the time fields as first shown
 let ignoreHash = false;
+let pendingReload = null; // a server of another build: reload at the next natural break (link.js reloadFor)
+// The clock the page reads: held still while the server restarts (it pauses a running turn meanwhile), from its
+// restarting message until it answers again after a reconnect (freezeJoins: the connects when it froze).
+const clock = createFreeze();
+let freezeJoins = 0;
 
 const skew = () => (game && game.public ? net.skew : 0);
 const seatKey = () => (game && game.public ? game.join_code : 'local');
@@ -33,6 +40,7 @@ function show(name) {
   document.body.dataset.view = name;
   if (name !== 'game') { clearTimeout(tickTimer); }
   lock.sync();
+  maybeReload();
 }
 
 function loadLocal() {
@@ -52,7 +60,7 @@ async function route() {
   const m = h.match(/^game\/(.+)$/);
   if (!m) {
     closeSheets();
-    if (game && game.public) { net.disconnect(); }
+    if (game && game.public) { leaveNet(); }
     game = null;
     $('resume').hidden = !loadLocal();
     show('home');
@@ -60,7 +68,7 @@ async function route() {
   }
   if (m[1] === 'new') {
     if (!game || game.public) {
-      net.disconnect();
+      leaveNet();
       game = loadLocal();
       if (!game) { location.replace('#new'); return; }
     }
@@ -77,11 +85,12 @@ async function joinPublic(code) {
   connectNet();
   try {
     const g = await net.send('read', { join_code: code });
+    fromServer();
     game = g;
     lastActive = activeGuid();
     enterGame();
   } catch (e) {
-    net.disconnect();
+    leaveNet();
     game = null;
     $('joinErrorText').textContent = e.message === 'Game not found.'
       ? 'No game has that code. It may be mistyped, or the game ended after a day without moves.'
@@ -92,14 +101,63 @@ async function joinPublic(code) {
 
 function connectNet() {
   net.connect({
-    onUpdate: (g) => { if (game && game.public && g.join_code === game.join_code) { applyGame(g, 'remote'); } },
+    onUpdate: (g) => { if (game && game.public && g.join_code === game.join_code) { fromServer(); applyGame(g, 'remote'); } },
     onReconnect: () => { if (game && game.public) { resync(); } },
-    onStatus: (s) => { $('netStatus').textContent = s === 'offline' ? 'Reconnecting…' : ''; },
+    onLink: renderNotice,
+    onRestarting: () => {
+      // The server pauses a running turn while it restarts: show it paused, and settle a tap meanwhile at this moment.
+      if (!game || !game.public || clock.frozen) { return; }
+      clock.freeze();
+      freezeJoins = net.joins();
+      clearTimeout(tickTimer);
+      renderAll();
+    },
+    onBuild: (build) => {
+      const key = reloadFor(PAGE_BUILD, build, tabStorage());
+      if (key && !pendingReload) { pendingReload = key; renderNotice(); maybeReload(); }
+    },
   });
 }
 
+// The page is done with the server (it left the public game): nothing held still, nothing to show.
+function leaveNet() {
+  net.disconnect();
+  clock.unfreeze();
+  renderNotice();
+}
+
+// An answer from the server: after a restart's reconnect, its clock (already moved on by the pause) takes over again.
+function fromServer() {
+  if (clock.frozen && net.joins() > freezeJoins) { clock.unfreeze(); }
+}
+
 async function resync() {
-  try { applyGame(await net.send('read', { join_code: game.join_code }), 'remote'); } catch { /* next reconnect */ }
+  try {
+    const g = await net.send('read', { join_code: game.join_code });
+    fromServer();
+    applyGame(g, 'remote');
+  } catch { /* next reconnect */ }
+}
+
+// ---------- the reconnect notice and the version reload
+
+const tabStorage = () => { try { return sessionStorage; } catch { return null; } };
+
+function renderNotice() {
+  const v = net.view();
+  const text = pendingReload ? LINK_TEXT.reloading : v.text;
+  setText($('netStatus'), text || '');
+  setClass($('netStatus'), 'quiet', !!pendingReload || (!!text && !v.retry));
+  $('netRetry').hidden = !v.retry || !!pendingReload;
+}
+
+// A server of another build: reload once the clock isn't running on screen (or the page is hidden), never mid-turn.
+// The resume token stays in sessionStorage, so the page comes back in the same clock.
+function maybeReload() {
+  if (!pendingReload || !atBreak({ view, game, hidden: document.visibilityState === 'hidden' })) { return; }
+  const key = pendingReload;
+  pendingReload = null;
+  if (markReload(key, tabStorage())) { location.reload(); } else { renderNotice(); }
 }
 
 function enterGame() {
@@ -129,11 +187,11 @@ function commit() {
   if (!game.public) { saveLocal(); return; }
   const sent = game;
   net.send('update', sent).then((g) => {
-    if (game === sent || (game && game.join_code === g.join_code)) { applyGame(g, 'server'); }
+    if (game === sent || (game && game.join_code === g.join_code)) { fromServer(); applyGame(g, 'server'); }
   }, (e) => toast(e.message));
 }
 
-const now = () => Date.now();
+const now = () => clock.now();
 
 // ---------- the turn cue
 
@@ -165,6 +223,7 @@ function renderAll(source) {
   turnChanged(source);
   schedule();
   lock.sync();
+  maybeReload();
 }
 
 function buildStructure() {
@@ -267,14 +326,14 @@ function renderTimes() {
 
 function schedule() {
   clearTimeout(tickTimer);
-  if (view !== 'game' || !game || document.visibilityState !== 'visible') { return; }
+  if (view !== 'game' || !game || document.visibilityState !== 'visible' || clock.frozen) { return; }
   const ms = M.msToNextChange(game, now(), skew());
   if (ms === Infinity) { return; }
   tickTimer = setTimeout(() => { renderTimes(); schedule(); }, ms);
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') { clearTimeout(tickTimer); return; }
+  if (document.visibilityState !== 'visible') { clearTimeout(tickTimer); maybeReload(); return; }
   if (view === 'game' && game) {
     renderAll();
     if (game.public) { resync(); }
@@ -290,6 +349,7 @@ function startOrNext() {
 }
 
 $('stage').addEventListener('click', startOrNext);
+$('netRetry').addEventListener('click', () => net.retry());
 $('nextBtn').addEventListener('click', () => {
   if (!game || game.players.length === 0) { return; }
   M.nextPlayer(game, now(), skew());
@@ -337,7 +397,7 @@ form.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => 
 }));
 form.addEventListener('submit', (e) => {
   e.preventDefault();
-  net.disconnect();
+  leaveNet();
   game = M.newGame({ countUp: form.dir.value === 'up', perTurn: hms('turn_'), perGame: hms('game_') });
   saveLocal();
   if (location.hash === '#game/new') { enterGame(); } else { location.hash = '#game/new'; }

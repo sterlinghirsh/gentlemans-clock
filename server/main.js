@@ -1,7 +1,10 @@
-// Gentleman's Clock realtime server: socket.io on /ws (create, read, update, time), GET /health, and kitten's metrics at
-// GET /metrics for direct loopback requests (server/kitten-metrics.mjs; hornet-web kitten/README.md "Metrics").
-// Env: HOST, PORT, DATA_DIR (games.json snapshot), ALLOWED_ORIGINS (comma list; empty allows any),
-// BUILD_ID, STATIC_ROOT (local dev only: serve the built client from this folder).
+// Gentleman's Clock realtime server: socket.io on /ws (create, read, update, time), GET /health, kitten's metrics at
+// GET /metrics for direct loopback requests (server/kitten-metrics.mjs; hornet-web kitten/README.md "Metrics"), and
+// kitten's smooth restarts (server/kitten-restart.mjs; its README "Restarts"): on SIGTERM (a deploy, a reboot) the
+// phones hear 'kitten:restarting', the games go to games.json and the running clocks to $DATA_DIR/handoff.json, and
+// the next process starts each running clock again where it stopped, so no turn is charged for the restart.
+// Env: HOST, PORT (0: any free port), DATA_DIR (games.json snapshot, handoff.json), ALLOWED_ORIGINS (comma list; empty
+// allows any), BUILD_ID, STATIC_ROOT (local dev only: serve the built client from this folder).
 var http = require('http');
 var fs = require('fs');
 var path = require('path');
@@ -10,12 +13,20 @@ var socketio = require('socket.io');
 var validate = require('./validate');
 var GameStore = require('./store').GameStore;
 var kittenMetrics = require('./kitten-metrics.mjs');
+var kittenRestart = require('./kitten-restart.mjs');
 
 process.on('uncaughtException', function(err) { console.error('uncaughtException:', err); });
 process.on('unhandledRejection', function(err) { console.error('unhandledRejection:', err); });
 
+var GAME = 'gentlemans-clock';
+// The wire: the 2013 messages plus kitten's restart events, and the handoff's shape. A handoff from another wire is
+// not restored; raise it when either changes (never the build: every deploy has a new one).
+var PROTOCOL = 1;
+// The server's build, sent to every phone as it connects: a page from another build reloads at its next natural
+// break (client/src/link.js). Not a kitten event yet; kitten's Node helper has none for it.
+var BUILD_EVENT = 'kitten:build';
 var HOST = process.env.HOST || '127.0.0.1';
-var PORT = Number(process.env.PORT) || 3000;
+var PORT = process.env.PORT === undefined || process.env.PORT === '' ? 3000 : Number(process.env.PORT);
 var BUILD_ID = process.env.BUILD_ID || 'dev';
 var WS_PATH = '/ws';
 var ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map(function(s) { return s.trim(); }).filter(Boolean);
@@ -31,12 +42,48 @@ var store = new GameStore({ dataDir: process.env.DATA_DIR || null });
 console.log('loaded', store.load(), 'games');
 
 // A room is a clock the store holds (until it expires); a player is a connection that has opened one.
-var metrics = kittenMetrics.createMetrics({ name: 'gentlemans-clock', build: BUILD_ID });
+var metrics = kittenMetrics.createMetrics({ name: GAME, build: BUILD_ID });
 metrics.roomsOpen(function() { return store.games.size; });
+metrics.restarts();
 setInterval(function() { store.expire(); }, 10 * 60 * 1000).unref();
-function shutdown() { store.saveNow(); process.exit(0); }
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+
+// Resume tokens: one per phone (per tab), for the clock it last opened. A phone that comes back with its token, after
+// a restart or a dropped connection, is put back in its clock's room as it connects, before its own read.
+var tokens = kittenRestart.createTokens({ metrics: metrics });
+
+// The clock that runs in a game: its playing player (the last one, as the page's model.activeIndex reads it).
+function runningTurn(game) {
+   var p = null;
+   game.players.forEach(function(x) { if (x.state === 'playing') { p = x; } });
+   return game.state === 'active' && p && p.date_turn_started ? p : null;
+}
+
+// The previous process's handoff. games.json (store.load above) already holds the games, a day's worth whatever
+// happened; the handoff says which clocks were running when that process stopped, and when. Each of those starts again
+// now from where it stopped: the restart's pause is not charged to the player whose turn it was (hornet-web kitten
+// README "Restarts"; the coordinator's decision of 2026-12-01). maxAgeMs is the store's idle time, not kitten's 5
+// minutes: a turn clock must not charge an outage however long, and an older game has expired anyway.
+function restoreHandoff() {
+   var h = kittenRestart.loadHandoff({ game: GAME, wire: PROTOCOL, maxAgeMs: store.idleMs, metrics: metrics });
+   if (!h) { return; }
+   var restored = 0, resumed = 0;
+   h.rooms.forEach(function(room) {
+      var game = room && typeof room.id === 'string' ? store.get(room.id) : null;
+      if (!game) { return; }
+      ++restored;
+      var saved = room.state || {};
+      var p = runningTurn(game);
+      if (!p || p.guid !== saved.playing || p.date_turn_started.toISOString() !== saved.dts) { return; }
+      p.date_turn_started = new Date(p.date_turn_started.getTime() + h.ageMs);
+      ++resumed;
+   });
+   metrics.roomsRestored(restored);
+   tokens.restore(h.tokens, h.savedAt);
+   if (resumed) { store.changed(); }
+   console.log('restored', restored, 'game(s); resumed', resumed, 'running clock(s) after', (h.ageMs / 1000).toFixed(3),
+      's paused;', tokens.size, 'resume token(s)');
+}
+restoreHandoff();
 
 var TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
    '.svg': 'image/svg+xml', '.woff': 'font/woff', '.ttf': 'font/ttf', '.eot': 'application/vnd.ms-fontobject',
@@ -133,7 +180,32 @@ function applyTurnLogic(game, gameData) {
    return gameData;
 }
 
+// A socket opens a clock (create, read, update): it joins the clock's room, and gets a resume token for it unless it
+// has one already (kitten:token; the page keeps it in sessionStorage and sends it in every handshake).
+function joinClock(socket, code) {
+   socket.join(code);
+   if (socket.data.code === code) { return; }
+   if (socket.data.token) { tokens.drop(socket.data.token); }
+   socket.data.code = code;
+   socket.data.token = tokens.issue(code, socket);
+   socket.emit(kittenRestart.TOKEN_EVENT, socket.data.token);
+}
+
 io.on('connection', function(socket) {
+   socket.emit(BUILD_EVENT, BUILD_ID);
+   // A phone back with its token (a dropped connection, or the previous process's handoff): into its clock's room at
+   // once, so it hears the others' updates before its own read answers.
+   var token = kittenRestart.tokenOf(socket);
+   var back = tokens.claim(token, socket);
+   if (back !== null && store.get(back)) {
+      socket.join(back);
+      socket.data.code = back;
+      socket.data.token = token;
+   } else if (back !== null) {
+      tokens.drop(token); // its clock has expired
+   }
+   socket.on('disconnect', function() { tokens.leave(socket); });
+
    // The client's clock skew: it sends nothing and gets the server's Date.now().
    socket.on('time', function(req, respond) {
       if (typeof req === 'function') { respond = req; }
@@ -145,7 +217,7 @@ io.on('connection', function(socket) {
       if (parsed.error) { return respond({error: parsed.error}); }
       var game = store.create(parsed.data);
       if (game === null) { return respond({error: 'Server is full, try again later.'}); }
-      socket.join(game.join_code);
+      joinClock(socket, game.join_code);
       respond(null, game);
    }));
 
@@ -154,7 +226,7 @@ io.on('connection', function(socket) {
       if (code === null) { return respond({error: 'Invalid join code.'}); }
       var game = store.get(code);
       if (game === null) { return respond({error: 'Game not found.'}, null); }
-      socket.join(code);
+      joinClock(socket, code);
       respond(null, game);
    }));
 
@@ -166,14 +238,27 @@ io.on('connection', function(socket) {
       var game = store.get(code);
       // An update never creates a game (the client creates first).
       if (game === null) { return respond({error: 'Game not found.'}, null); }
-      socket.join(code);
+      joinClock(socket, code);
       game = store.update(code, applyTurnLogic(game, parsed.data));
       respond(null, game);
       socket.broadcast.to(code).emit('update', game);
    }));
 });
 
+// SIGTERM or SIGINT (a deploy, a reboot, Ctrl-C): stop accepting, tell the phones (kitten:restarting: they hold their
+// clocks still), save games.json and the running clocks with the resume tokens in $DATA_DIR/handoff.json, then close
+// every connection so socket.io's own reconnection brings the phones back to the next process, and exit 0.
+kittenRestart.onShutdown(function() {
+   store.saveNow();
+   var rooms = [];
+   store.games.forEach(function(game, code) {
+      var p = runningTurn(game);
+      rooms.push({ id: code, state: { playing: p ? p.guid : null, dts: p ? p.date_turn_started.toISOString() : null } });
+   });
+   return { rooms: rooms, tokens: tokens.save() };
+}, { game: GAME, wire: PROTOCOL, io: io, server: server });
+
 server.listen(PORT, HOST, function() {
-   console.log('gentlemans-clock', BUILD_ID, 'listening on', HOST + ':' + PORT,
+   console.log('gentlemans-clock', BUILD_ID, 'listening on', HOST + ':' + server.address().port,
       ALLOWED.length ? 'origins ' + ALLOWED.join(' ') : 'any origin');
 });

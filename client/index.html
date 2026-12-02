@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css?v=%BUILD_ID%">
-<script>window.GC_SERVER = %GC_SERVER%;</script>
+<script>window.GC_SERVER = %GC_SERVER%; window.GC_BUILD = "%BUILD_ID%";</script>
 <script defer src="app.js?v=%BUILD_ID%"></script>
 </head>
 <body>
@@ -144,6 +144,7 @@
   <header class="gamebar">
     <button class="share-chip" id="shareChip" type="button"></button>
     <span class="status" id="netStatus" role="status"></span>
+    <button class="net-retry" id="netRetry" type="button" hidden>Retry</button>
     <button class="icon-btn" id="menuBtn" type="button" aria-label="Menu"><svg><use href="#i-menu"/></svg></button>
   </header>
   <button class="stage" id="stage" type="button" aria-describedby="stageHint">

@@ -1,4 +1,4 @@
-// Vendored from hornet-web kitten/server-node/metrics.mjs at 1602af4b7639 (kitten/README.md "Metrics"); change it there.
+// Vendored from hornet-web kitten/server-node/metrics.mjs at 36323a090773 (kitten/README.md "Metrics"); change it there.
 // kitten/server-node/metrics.mjs: kitten's metrics for a Node game server (kitten/README.md "Metrics"). The same
 // Prometheus text and kitten_* names as kitten-net (crates/kitten-net/src/metrics.rs), at GET /metrics on the game
 // server's own port, answered only to direct loopback requests. No dependencies; Node 22 or later. A plain ES module:
@@ -10,6 +10,8 @@
 //   metrics.roomsOpen(() => game.rooms.size);
 //   attachSocketIo(io, metrics, {forbiddenReason: 'origin'});   // socket.io: connections, refusals, messages, bytes,
 //                                                 // and /metrics ('origin': its allowRequest is the Origin check)
+//   metrics.restarts();                           // a server that hands its rooms over (kitten/README.md "Restarts";
+//                                                 // ./kitten-restart.mjs reports to it): the restart lines
 //
 // A server with its own WebSocket code answers /metrics itself and counts its game connections:
 //
@@ -73,6 +75,10 @@ export function createMetrics({name, build = process.env.BUILD_ID || 'dev', path
   let players = null;
   /** @type {number | (() => number) | null} */
   let rooms = null;
+  /** Restarts (kitten/README.md "Restarts"): null until the server says it keeps them; then what it took over. */
+  /** @type {{roomsRestored: number, playersResumed: number, handoffBytes: number, handoffAgeMs: number} | null} */
+  let restart = null;
+  const restartOn = () => (restart ??= {roomsRestored: 0, playersResumed: 0, handoffBytes: 0, handoffAgeMs: 0});
   /** The game's own families, in the order made: name -> {type, samples (label text -> value), fn}. */
   const families = new Map();
 
@@ -153,6 +159,16 @@ export function createMetrics({name, build = process.env.BUILD_ID || 'dev', path
     players(v) { players = v; },
     /** kitten_rooms_open: rooms (matches, lobbies, games) the server holds now, occupied or not. A number or a function. */
     roomsOpen(v) { rooms = v; },
+    /** The server keeps restarts (kitten/README.md "Restarts"): kitten_rooms_restored_total, kitten_players_resumed_total,
+     * kitten_handoff_bytes and kitten_handoff_age_seconds from the first scrape (0 until something is restored). */
+    restarts() { restartOn(); },
+    /** The previous process's handoff was read (kitten-restart.mjs loadHandoff): its size and age. */
+    handoffLoaded({bytes = 0, ageMs = 0} = {}) { const r = restartOn(); r.handoffBytes = bytes; r.handoffAgeMs = ageMs; },
+    /** Rooms the game restored from it. */
+    roomsRestored(n = 1) { restartOn().roomsRestored += n; },
+    /** A player back in their seat with their resume token (kitten-restart.mjs createTokens counts it when given these
+     * metrics). */
+    playerResumed() { restartOn().playersResumed++; },
     /** A counter of the game's own (its name ends in _total): `inc(by = 1, labels)`. */
     counter(fname) {
       const f = family(fname, 'counter');
@@ -165,7 +181,7 @@ export function createMetrics({name, build = process.env.BUILD_ID || 'dev', path
       return {set(v, labels = undefined) { f.samples.set(labelText(labels), Number(v)); }};
     },
     /** What the scrape counts so far (tests, logs). */
-    snapshot() { return {...s, refused: Object.fromEntries(refusals), players: read(players), roomsOpen: read(rooms)}; },
+    snapshot() { return {...s, refused: Object.fromEntries(refusals), players: read(players), roomsOpen: read(rooms), restart: restart && {...restart}}; },
     /** The Prometheus text. */
     render() {
       const out = [];
@@ -182,6 +198,12 @@ export function createMetrics({name, build = process.env.BUILD_ID || 'dev', path
       line('kitten_bytes_out_total', 'counter', s.bytesOut);
       if (players !== null) line('kitten_players', 'gauge', read(players));
       if (rooms !== null) line('kitten_rooms_open', 'gauge', read(rooms));
+      if (restart) {
+        line('kitten_rooms_restored_total', 'counter', restart.roomsRestored);
+        line('kitten_players_resumed_total', 'counter', restart.playersResumed);
+        line('kitten_handoff_bytes', 'gauge', restart.handoffBytes);
+        line('kitten_handoff_age_seconds', 'gauge', Math.round(restart.handoffAgeMs) / 1000);
+      }
       const mem = process.memoryUsage();
       line('kitten_process_resident_bytes', 'gauge', mem.rss);
       line('kitten_process_heap_used_bytes', 'gauge', mem.heapUsed);
