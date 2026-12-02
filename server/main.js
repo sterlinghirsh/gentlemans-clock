@@ -1,4 +1,5 @@
-// Gentleman's Clock realtime server: socket.io on /ws (create, read, update, time), GET /health.
+// Gentleman's Clock realtime server: socket.io on /ws (create, read, update, time), GET /health, and kitten's metrics at
+// GET /metrics for direct loopback requests (server/kitten-metrics.mjs; hornet-web kitten/README.md "Metrics").
 // Env: HOST, PORT, DATA_DIR (games.json snapshot), ALLOWED_ORIGINS (comma list; empty allows any),
 // BUILD_ID, STATIC_ROOT (local dev only: serve the built client from this folder).
 var http = require('http');
@@ -8,6 +9,7 @@ var crypto = require('crypto');
 var socketio = require('socket.io');
 var validate = require('./validate');
 var GameStore = require('./store').GameStore;
+var kittenMetrics = require('./kitten-metrics.mjs');
 
 process.on('uncaughtException', function(err) { console.error('uncaughtException:', err); });
 process.on('unhandledRejection', function(err) { console.error('unhandledRejection:', err); });
@@ -27,6 +29,10 @@ function originOk(origin) {
 
 var store = new GameStore({ dataDir: process.env.DATA_DIR || null });
 console.log('loaded', store.load(), 'games');
+
+// A room is a clock the store holds (until it expires); a player is a connection that has opened one.
+var metrics = kittenMetrics.createMetrics({ name: 'gentlemans-clock', build: BUILD_ID });
+metrics.roomsOpen(function() { return store.games.size; });
 setInterval(function() { store.expire(); }, 10 * 60 * 1000).unref();
 function shutdown() { store.saveNow(); process.exit(0); }
 process.on('SIGTERM', shutdown);
@@ -72,6 +78,14 @@ var io = new socketio.Server(server, {
    allowRequest: function(req, cb) { cb(null, originOk(req.headers.origin)); }
 });
 
+// socket.io's connections, refusals (its allowRequest is the Origin check), messages and bytes, and /metrics on server.
+kittenMetrics.attachSocketIo(io, metrics, { forbiddenReason: 'origin' });
+metrics.players(function() {
+   var n = 0;
+   io.of('/').sockets.forEach(function(s) { if (s.rooms.size > 1) { ++n; } }); // its own room, and a clock's
+   return n;
+});
+
 // The deploy's socket check opens /ws?probe=1 as a plain WebSocket: 403 for a foreign Origin, otherwise accept and
 // close at once. Every other upgrade goes to socket.io.
 var ioUpgrade = server.listeners('upgrade').slice();
@@ -80,6 +94,7 @@ server.on('upgrade', function(req, socket, head) {
    var url = new URL(req.url, 'http://x');
    if (url.pathname === WS_PATH && url.searchParams.get('probe') === '1') {
       if (!originOk(req.headers.origin)) {
+         metrics.refused('origin');
          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
          return;
       }

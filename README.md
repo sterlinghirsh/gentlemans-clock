@@ -7,8 +7,10 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
 
 ## Layout (2026)
 
-- `server/`: the realtime server (`main.js`: socket.io on `/ws`, `GET /health`; `store.js`: games in memory with a
-  JSON snapshot in `DATA_DIR`, idle games expire after a day; `validate.js`: every socket message is checked).
+- `server/`: the realtime server (`main.js`: socket.io on `/ws`, `GET /health`, and kitten's metrics at `GET /metrics`
+  for direct loopback requests; `kitten-metrics.mjs`: a copy of hornet-web's `kitten/server-node/metrics.mjs`;
+  `store.js`: games in memory with a JSON snapshot in `DATA_DIR`, idle games expire after a day; `validate.js`: every
+  socket message is checked).
 - `client/`: the page. Plain HTML (`index.html`), CSS (`style.css`) and ES modules (`src/`: `model.js` is the game
   logic, `net.js` the socket, `device.js` wake lock/sound/vibration, `app.js` the views). No framework; `npm run
   build` bundles it with esbuild into `dist/` (`REALTIME_ORIGIN` is the socket server; empty means the page's own
