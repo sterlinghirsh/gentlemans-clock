@@ -16,7 +16,7 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
   the views). No framework; `npm run build` bundles it with esbuild into `dist/` (`REALTIME_ORIGIN` is the socket
   server; empty means the page's own origin). Barlow Condensed (SIL OFL 1.1) is self-hosted in `client/fonts/`. See
   docs/CLIENT.md.
-- `deploy/`: kitten's deploy driver config. The page goes to sterlinghirsh.com/gentlemans-clock/ (cPanel), the server
+- `deploy/`: kitten's deploy driver config. The page goes to gmclk.com (Cloudflare Pages), the server
   to gentlemans-clock.rt.sterlinghirsh.com (realtime-1, port 7101).
 
 Run it locally: `npm install`, `npm run dev`, open http://127.0.0.1:3000/. Test: `npm test`.
