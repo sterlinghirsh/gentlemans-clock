@@ -11,7 +11,10 @@ A phone lying on a table between players. The screen is built for reading across
 without looking: the current player's name and clock fill the top of the screen in their colour, the whole clock
 panel is the "turn done" button, and Back / Pause / Next sit at the bottom for one thumb. The player list is below
 the clock; tap a player to rename, recolour, reorder, adjust time or remove them. Everything else (sharing, adding
-players, this phone's settings, reset, leave) is in the menu sheet.
+players, this phone's settings, reset, leave) is in the menu sheet. A public game's menu shows its join code, a QR
+code of its link and Share link. The QR code (client/src/qr.js) holds the link with its scheme and host in upper case
+(`HTTPS://GMCLK.COM/#game/abcde`), which QR's alphanumeric mode packs tighter, at error correction L: version 2,
+25x25 modules, where the plain link at the usual level M needs version 3. qrcode builds it into app.js (about 21 KB).
 
 ## Features kept
 

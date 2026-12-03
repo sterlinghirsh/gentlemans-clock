@@ -59,8 +59,8 @@
         <summary>How it works</summary>
         <p>Set the time per turn and the time per game. Each player’s turn time starts fresh every turn; their game
           time never resets, and it only starts running once the turn time is used up.</p>
-        <p>To share a game with other phones, open the menu and choose Make public. Others join with the link or
-          the five-letter code on this screen.</p>
+        <p>To share a game with other phones, open the menu and choose Make public. Others join with the link, by
+          scanning the QR code in the menu, or with the five-letter code on this screen.</p>
       </details>
       <details>
         <summary>Choosing times</summary>
@@ -170,6 +170,7 @@
     <section class="sheet-section" id="sharePublic">
       <p class="label">Join code</p>
       <p class="big-code" id="menuCode"></p>
+      <div class="join-qr" id="menuQr" role="img" aria-label="QR code: scan it with another phone’s camera to join"></div>
       <button class="btn btn-secondary" type="button" id="shareBtn"><svg><use href="#i-share"/></svg>Share link</button>
     </section>
     <section class="sheet-section" id="sharePrivate">

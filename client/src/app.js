@@ -4,6 +4,7 @@
 import * as M from './model.js';
 import * as net from './net.js';
 import { LINK_TEXT, createFreeze, reloadFor, atBreak, markReload } from './link.js';
+import { qrSvg } from './qr.js';
 import { loadPrefs, savePrefs, wakeLock, unlockAudio, chime, buzz, canVibrate, canWakeLock } from './device.js';
 
 const LOCAL_KEY = 'localGame';
@@ -417,6 +418,7 @@ function openMenu() {
   $('sharePublic').hidden = !game.public;
   $('sharePrivate').hidden = !!game.public;
   setText($('menuCode'), game.public ? game.join_code.toUpperCase() : '');
+  renderQr();
   $('addPlayerBtn').disabled = game.players.length >= M.MAX_PLAYERS;
   $('prefWake').checked = prefs.wakeLock;
   $('prefWake').disabled = !canWakeLock;
@@ -425,6 +427,16 @@ function openMenu() {
   $('prefVibrateRow').hidden = !canVibrate;
   renderSeat();
   openSheet($('menu'));
+}
+
+// The join QR code: this page's link to the game (client/src/qr.js draws it compact), redrawn only for a new code.
+function joinUrl() { return location.origin + location.pathname + '#game/' + game.join_code; }
+function renderQr() {
+  const box = $('menuQr');
+  const url = game.public ? joinUrl() : '';
+  if (box.dataset.url === url) { return; }
+  box.dataset.url = url;
+  box.innerHTML = url ? qrSvg(url) : '';
 }
 
 function renderSeat() {
@@ -475,7 +487,7 @@ $('publicBtn').addEventListener('click', async () => {
 
 $('shareBtn').addEventListener('click', share);
 async function share() {
-  const url = location.href;
+  const url = joinUrl();
   try {
     if (navigator.share) { await navigator.share({ title: 'Gentleman’s Clock', text: `Join code ${game.join_code.toUpperCase()}`, url }); return; }
     await navigator.clipboard.writeText(url);

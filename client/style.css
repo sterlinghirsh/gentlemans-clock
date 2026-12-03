@@ -272,6 +272,8 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .sheet-section { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line); }
 .sheet-section .label { margin: 0; }
 .big-code { margin: 0; font: 700 64px/1 var(--display); letter-spacing: 0.2em; color: var(--brass); }
+.join-qr { width: min(200px, 56vw); aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #fff; }
+.join-qr svg { display: block; width: 100%; height: 100%; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; font-weight: 500; }
 .row-stack { display: grid; gap: 8px; font-weight: 500; }
 .row-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
