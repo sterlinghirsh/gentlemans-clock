@@ -42,7 +42,7 @@ and drops away as the next slides up in its colour), sheets, toggles, presses. `
 
 ## Dropped connections and server restarts
 
-`link.js` keeps kitten's rules for a page (hornet-web kitten/README.md "Restarts"; `kitten/web/reconnect.ts`'s timings
+`link.js` keeps kitten's rules for a page (kitten/README.md "Restarts"; `kitten/web/reconnect.ts`'s timings
 and words) around socket.io's own reconnection:
 - socket.io retries after 0.5 s, doubling to 4 s, each wait 50% either way at random. Nothing shows for the first
   second; then the bar says "Reconnecting…", or "Server updating, back in a moment" once the server said

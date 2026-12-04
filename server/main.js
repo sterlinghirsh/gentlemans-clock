@@ -1,6 +1,6 @@
 // Gentleman's Clock realtime server: socket.io on /ws (create, read, update, time), GET /health, kitten's metrics at
-// GET /metrics for direct loopback requests (server/kitten-metrics.mjs; hornet-web kitten/README.md "Metrics"), and
-// kitten's smooth restarts (server/kitten-restart.mjs; its README "Restarts"): on SIGTERM (a deploy, a reboot) the
+// GET /metrics for direct loopback requests (kitten/server-node/metrics.mjs; kitten/README.md "Metrics"), and
+// kitten's smooth restarts (kitten/server-node/restart.mjs; its README "Restarts"): on SIGTERM (a deploy, a reboot) the
 // phones hear 'kitten:restarting', the games go to games.json and the running clocks to $DATA_DIR/handoff.json, and
 // the next process starts each running clock again where it stopped, so no turn is charged for the restart.
 // Env: HOST, PORT (0: any free port), DATA_DIR (games.json snapshot, handoff.json), ALLOWED_ORIGINS (comma list; empty
@@ -12,8 +12,8 @@ var crypto = require('crypto');
 var socketio = require('socket.io');
 var validate = require('./validate');
 var GameStore = require('./store').GameStore;
-var kittenMetrics = require('./kitten-metrics.mjs');
-var kittenRestart = require('./kitten-restart.mjs');
+var kittenMetrics = require('../kitten/server-node/metrics.mjs');
+var kittenRestart = require('../kitten/server-node/restart.mjs');
 
 process.on('uncaughtException', function(err) { console.error('uncaughtException:', err); });
 process.on('unhandledRejection', function(err) { console.error('unhandledRejection:', err); });
@@ -60,7 +60,7 @@ function runningTurn(game) {
 
 // The previous process's handoff. games.json (store.load above) already holds the games, a day's worth whatever
 // happened; the handoff says which clocks were running when that process stopped, and when. Each of those starts again
-// now from where it stopped: the restart's pause is not charged to the player whose turn it was (hornet-web kitten
+// now from where it stopped: the restart's pause is not charged to the player whose turn it was (kitten
 // README "Restarts"; the coordinator's decision of 2026-12-01). maxAgeMs is the store's idle time, not kitten's 5
 // minutes: a turn clock must not charge an outage however long, and an older game has expired anyway.
 function restoreHandoff() {

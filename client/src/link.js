@@ -1,5 +1,5 @@
 // The phone's link to the clock server across dropped connections and server restarts: kitten's rules for a page
-// (hornet-web kitten/README.md "Restarts"; kitten/web/reconnect.ts at 36323a090773), around socket.io's own
+// (kitten/README.md "Restarts"; kitten/web/reconnect.ts), around socket.io's own
 // reconnection rather than kitten's ResumeLink, which drives a plain WebSocket. DOM-free, and the clock is passed in,
 // so test/client-link.test.js steps it.
 //

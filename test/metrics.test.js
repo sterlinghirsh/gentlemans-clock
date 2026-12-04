@@ -1,4 +1,4 @@
-// kitten's metrics on the real server (server/kitten-metrics.mjs; hornet-web kitten/README.md "Metrics"): GET /metrics
+// kitten's metrics on the real server (kitten/server-node/metrics.mjs; kitten/README.md "Metrics"): GET /metrics
 // on the server's own port, for direct loopback requests only, counting socket.io's connections, refusals, messages
 // and bytes, with the clocks and the phones that opened one. Waits are on the server's own state, never on time.
 const test = require('node:test');

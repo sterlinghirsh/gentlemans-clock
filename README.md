@@ -8,8 +8,8 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
 ## Layout (2026)
 
 - `server/`: the realtime server (`main.js`: socket.io on `/ws`, `GET /health`, kitten's metrics at `GET /metrics`
-  for direct loopback requests, and kitten's smooth restarts; `kitten-metrics.mjs` and `kitten-restart.mjs`: copies of
-  hornet-web's `kitten/server-node/metrics.mjs` and `restart.mjs`; `store.js`: games in memory with a JSON snapshot in
+  for direct loopback requests, and kitten's smooth restarts; kitten's `server-node/metrics.mjs` and `restart.mjs` come from the submodule at
+  `kitten/` (`git submodule update --init`); `store.js`: games in memory with a JSON snapshot in
   `DATA_DIR`, idle games expire after a day; `validate.js`: every socket message is checked).
 - `client/`: the page. Plain HTML (`index.html`), CSS (`style.css`) and ES modules (`src/`: `model.js` is the game
   logic, `net.js` the socket, `link.js` its reconnects and restarts, `device.js` wake lock/sound/vibration, `app.js`
@@ -23,7 +23,7 @@ Run it locally: `npm install`, `npm run dev`, open http://127.0.0.1:3000/. Test:
 
 ## Restarts
 
-A deploy or a reboot doesn't interrupt a game (hornet-web kitten/README.md "Restarts"). On SIGTERM the server tells the
+A deploy or a reboot doesn't interrupt a game (kitten/README.md "Restarts"). On SIGTERM the server tells the
 phones (`kitten:restarting`), saves `games.json` as before and writes `$DATA_DIR/handoff.json` (which clocks were
 running, and the phones' resume tokens), closes every connection and exits 0. The next process reads the handoff once
 (`handoff.json.old` after) and starts each running clock again from where it stopped: **a turn is not charged for the
@@ -36,5 +36,5 @@ through it (`GC_SERVER_ENTRY=.tmp/server/main.cjs` runs it against the deploy's 
 
 Deploy (from a clean tree):
 
-    GAME_DEPLOY=~/Documents/Sterling-Documents-Sync/hornet-web/kitten/deploy/game-deploy.sh deploy/deploy.sh plan
+    deploy/deploy.sh plan        # kitten's driver is found in the submodule at kitten/
     … deploy/deploy.sh --dry-run | stage | setup | (no argument: deploy)

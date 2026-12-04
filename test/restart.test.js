@@ -1,4 +1,4 @@
-// A smooth restart of the real server (hornet-web kitten/README.md "Restarts"): two phones in a public game with its
+// A smooth restart of the real server (kitten/README.md "Restarts"): two phones in a public game with its
 // clock running, SIGTERM, a new process on the same port and DATA_DIR, and the phones back with their resume tokens.
 // The new process holds the same game, puts both phones back in its room before they read it, and has not charged the
 // running turn for the restart. Waits are on events, log lines and the process's exit, never on time; each has a cap
