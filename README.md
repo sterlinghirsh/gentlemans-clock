@@ -13,13 +13,13 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
   `DATA_DIR`, idle games expire after a day; `validate.js`: every socket message is checked).
 - `client/`: the page. Plain HTML (`index.html`), CSS (`style.css`) and ES modules (`src/`: `model.js` is the game
   logic, `net.js` the socket, `link.js` its reconnects and restarts, `device.js` wake lock/sound/vibration, `app.js`
-  the views). No framework; `npm run build` bundles it with esbuild into `dist/` (`REALTIME_ORIGIN` is the socket
+  the views). No framework; `pnpm run build` bundles it with esbuild into `dist/` (`REALTIME_ORIGIN` is the socket
   server; empty means the page's own origin). Barlow Condensed (SIL OFL 1.1) is self-hosted in `client/fonts/`. See
   docs/CLIENT.md.
 - `deploy/`: kitten's deploy driver config. The page goes to gmclk.com (Cloudflare Pages), the server
   to gentlemans-clock.rt.sterlinghirsh.com (realtime-1, port 7101).
 
-Run it locally: `npm install`, `npm run dev`, open http://127.0.0.1:3000/. Test: `npm test`.
+Run it locally: `pnpm install`, `pnpm run dev`, open http://127.0.0.1:3000/. Test: `pnpm test`.
 
 ## Restarts
 

@@ -1,4 +1,4 @@
-// Bundles server/main.js and its dependencies into one file, <out>/main.cjs (the droplet never runs npm install).
+// Bundles server/main.js and its dependencies into one file, <out>/main.cjs (the droplet never runs pnpm install).
 import { build } from 'esbuild';
 
 const i = process.argv.indexOf('--out');
