@@ -5,7 +5,7 @@
 // Times are seconds; date_turn_started is a server-clock date (ISO string) or null.
 
 export const COLORS = ['red', 'green', 'blue', 'black', 'white', 'yellow', 'pink', 'tan', 'gray'];
-export const MAX_PLAYERS = 12;
+export const MAX_PLAYERS = 50; // server/validate.js maxPlayers
 export const MAX_NAME = 12;
 
 const serverToLocal = (d, skew) => new Date(d).getTime() + skew;

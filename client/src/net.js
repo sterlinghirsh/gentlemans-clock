@@ -58,6 +58,9 @@ export function retry() { if (link) { link.retry(); } }
 /** Connects so far on this socket: a server reply counts as after a restart only once this has moved on. */
 export function joins() { return link ? link.joins : 0; }
 
+/** The server's answer when a game's room already holds its 50 phones (server/main.js ROOM_FULL). */
+export const ROOM_FULL = 'Room full.';
+
 export function send(method, model) {
   return new Promise((resolve, reject) => {
     if (!socket) { reject(new Error('Not connected.')); return; }

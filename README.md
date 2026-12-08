@@ -21,6 +21,16 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
 
 Run it locally: `pnpm install`, `pnpm run dev`, open http://127.0.0.1:3000/. Test: `pnpm test`.
 
+## Limits
+
+- **A clock holds 50 players, and 50 phones follow it** (Sterling, 2026-12-08: every timeline game's room holds 50, well
+  above practical use). A 51st phone's `read` or `update` gets `{error: 'Room full.'}`, the page says the game is full,
+  and the server counts it in `gentlemans_clock_room_full_total`. `test/room-cap.test.js` runs 50 bots in one clock.
+- **kitten's ingest budget** (`kitten/server-node/ingest.mjs`, kitten/README.md "Input"): 60 messages a second per
+  connection, a burst of 120. Past it a message is dropped unhandled (`kitten_messages_dropped_total{reason="rate"}`);
+  a sustained flood is disconnected (`kitten_closes_total{reason="flood"}`).
+- 5,000 clocks held at once; a clock expires after a day without moves.
+
 ## Restarts
 
 A deploy or a reboot doesn't interrupt a game (kitten/README.md "Restarts"). On SIGTERM the server tells the

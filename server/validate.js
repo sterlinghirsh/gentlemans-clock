@@ -2,7 +2,8 @@
 var validColors = ['red', 'green', 'blue', 'black', 'white', 'yellow', 'pink', 'tan', 'gray'];
 var playerStates = ['waiting', 'playing', 'won', 'lost', 'drew'];
 var gameStates = ['paused', 'active', 'finished', 'canceled'];
-var maxPlayers = 12;
+// Players on one clock: 50 (Sterling, 2026-12-08: every timeline game's room holds 50, well above practical use).
+var maxPlayers = 50;
 var maxPlayerLength = 12;
 
 function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -75,4 +76,4 @@ function safeHandler(name, fn) {
 }
 
 module.exports = { joinCode: joinCode, gameData: gameData, safeHandler: safeHandler,
-   validColors: validColors, maxPlayerLength: maxPlayerLength };
+   validColors: validColors, maxPlayers: maxPlayers, maxPlayerLength: maxPlayerLength };

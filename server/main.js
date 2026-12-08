@@ -14,6 +14,7 @@ var validate = require('./validate');
 var GameStore = require('./store').GameStore;
 var kittenMetrics = require('../kitten/server-node/metrics.mjs');
 var kittenRestart = require('../kitten/server-node/restart.mjs');
+var kittenIngest = require('../kitten/server-node/ingest.mjs');
 
 process.on('uncaughtException', function(err) { console.error('uncaughtException:', err); });
 process.on('unhandledRejection', function(err) { console.error('unhandledRejection:', err); });
@@ -31,6 +32,9 @@ var BUILD_ID = process.env.BUILD_ID || 'dev';
 var WS_PATH = '/ws';
 var ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map(function(s) { return s.trim(); }).filter(Boolean);
 var STATIC_ROOT = process.env.STATIC_ROOT || '';
+// Phones on one clock: the 51st is refused with ROOM_FULL, which the page shows (Sterling, 2026-12-08: a room holds 50).
+var ROOM_CAP = 50;
+var ROOM_FULL = 'Room full.';
 
 // No Origin (curl, bots) passes; with a list, a browser Origin must be on it.
 function originOk(origin) {
@@ -46,6 +50,12 @@ var metrics = kittenMetrics.createMetrics({ name: GAME, build: BUILD_ID });
 metrics.roomsOpen(function() { return store.games.size; });
 metrics.restarts();
 setInterval(function() { store.expire(); }, 10 * 60 * 1000).unref();
+// kitten's ingest budget (kitten/README.md "Input"): 60 messages a second per connection, a burst of 120, past it a
+// message is dropped unhandled (kitten_messages_dropped_total{reason="rate"}), and a sustained flood is disconnected
+// (kitten_closes_total{reason="flood"}). The clock has no tick; tickHz 1 gives kitten's floor of 60 a second.
+var ingest = kittenIngest.createIngest({ tickHz: 1, metrics: metrics });
+// Joins refused because the clock's room held ROOM_CAP phones (the escape hatch's signal: docs/EscapeHatches.md).
+var roomFull = metrics.counter('gentlemans_clock_room_full_total');
 
 // Resume tokens: one per phone (per tab), for the clock it last opened. A phone that comes back with its token, after
 // a restart or a dropped connection, is put back in its clock's room as it connects, before its own read.
@@ -182,26 +192,42 @@ function applyTurnLogic(game, gameData) {
 
 // A socket opens a clock (create, read, update): it joins the clock's room, and gets a resume token for it unless it
 // has one already (kitten:token; the page keeps it in sessionStorage and sends it in every handshake).
+// Whether `socket` may be in `code`'s room: it is already, or the room has fewer than ROOM_CAP phones.
+function roomHasSpace(socket, code) {
+   var room = io.of('/').adapter.rooms.get(code);
+   return !room || room.has(socket.id) || room.size < ROOM_CAP;
+}
+
+// False when the clock's room is full (the caller answers ROOM_FULL).
 function joinClock(socket, code) {
+   if (!roomHasSpace(socket, code)) { roomFull.inc(); return false; }
    socket.join(code);
-   if (socket.data.code === code) { return; }
+   if (socket.data.code === code) { return true; }
    if (socket.data.token) { tokens.drop(socket.data.token); }
    socket.data.code = code;
    socket.data.token = tokens.issue(code, socket);
    socket.emit(kittenRestart.TOKEN_EVENT, socket.data.token);
+   return true;
 }
 
 io.on('connection', function(socket) {
+   var budget = ingest.connection();
+   socket.use(function(packet, next) {
+      var a = budget.admit();
+      if (a === 'yes') { return next(); }
+      if (a === 'flood') { socket.disconnect(true); }
+      // 'drop': never handled, and its acknowledgement never comes (the page's send times out).
+   });
    socket.emit(BUILD_EVENT, BUILD_ID);
    // A phone back with its token (a dropped connection, or the previous process's handoff): into its clock's room at
    // once, so it hears the others' updates before its own read answers.
    var token = kittenRestart.tokenOf(socket);
    var back = tokens.claim(token, socket);
-   if (back !== null && store.get(back)) {
+   if (back !== null && store.get(back) && roomHasSpace(socket, back)) {
       socket.join(back);
       socket.data.code = back;
       socket.data.token = token;
-   } else if (back !== null) {
+   } else if (back !== null && !store.get(back)) {
       tokens.drop(token); // its clock has expired
    }
    socket.on('disconnect', function() { tokens.leave(socket); });
@@ -217,7 +243,7 @@ io.on('connection', function(socket) {
       if (parsed.error) { return respond({error: parsed.error}); }
       var game = store.create(parsed.data);
       if (game === null) { return respond({error: 'Server is full, try again later.'}); }
-      joinClock(socket, game.join_code);
+      joinClock(socket, game.join_code); // a new clock's room is empty
       respond(null, game);
    }));
 
@@ -226,7 +252,7 @@ io.on('connection', function(socket) {
       if (code === null) { return respond({error: 'Invalid join code.'}); }
       var game = store.get(code);
       if (game === null) { return respond({error: 'Game not found.'}, null); }
-      joinClock(socket, code);
+      if (!joinClock(socket, code)) { return respond({error: ROOM_FULL, full: ROOM_CAP}, null); }
       respond(null, game);
    }));
 
@@ -238,7 +264,7 @@ io.on('connection', function(socket) {
       var game = store.get(code);
       // An update never creates a game (the client creates first).
       if (game === null) { return respond({error: 'Game not found.'}, null); }
-      joinClock(socket, code);
+      if (!joinClock(socket, code)) { return respond({error: ROOM_FULL, full: ROOM_CAP}, null); }
       game = store.update(code, applyTurnLogic(game, parsed.data));
       respond(null, game);
       socket.broadcast.to(code).emit('update', game);

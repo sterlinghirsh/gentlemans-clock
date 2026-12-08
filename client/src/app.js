@@ -95,7 +95,9 @@ async function joinPublic(code) {
     game = null;
     $('joinErrorText').textContent = e.message === 'Game not found.'
       ? 'No game has that code. It may be mistyped, or the game ended after a day without moves.'
-      : 'The game server didn’t answer. Check the connection and try again.';
+      : e.message === net.ROOM_FULL
+        ? `This game is full: ${M.MAX_PLAYERS} phones are already following it. Try again when one leaves.`
+        : 'The game server didn’t answer. Check the connection and try again.';
     location.replace('#joinError');
   }
 }
