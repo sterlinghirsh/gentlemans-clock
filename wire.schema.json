@@ -1,0 +1,19 @@
+{
+  "//": "Gentleman's Clock's wire format (kitten-wire: kitten/crates/kitten-wire/README.md). `pnpm run wire` writes client/src/wire.ts and crates/gc-server/src/wire.rs from it, and test/wire.test.js fails when they are stale. One message per WebSocket binary frame. A public clock is a room on kitten's room host: Hello with room '' and a game (its JSON) makes one, with a fresh five-character code; Hello with a code follows that clock (a code nobody made is NoGame). Welcome gives the phone its resume token, the clock's code, the server's time (Unix ms) and build, and the whole game (its JSON, the shape client/src/model.js keeps) at a version. Update is the phone's whole game after a tap; the server checks it (server rules: crates/gc-server/src/game.rs), stamps the turn, and sends every phone on the clock, the tapper too, a Patch: the JSON merge patch from the version before, and the slot of the phone whose update it was (kitten-wire's detail::diff; client/src/patch.js applies it). Refused is an update the server would not take (the reason, which the page shows). Ping is answered with Pong and the server's time on the connection's reader thread; the page pings every 15 s, which also keeps the connection open (kitten-net closes one quiet for 30 s). Restarting comes before the server closes the socket with 1012 for a restart. Fields are only ever appended.",
+  "version": 1,
+  "types": {},
+  "records": {},
+  "messages": {
+    "Hello":      {"id": 1,  "dir": "up",   "fields": [["schema", "varint"], ["token", "string"], ["room", "string"], ["game", "string"]]},
+    "Update":     {"id": 2,  "dir": "up",   "fields": [["game", "string"]]},
+    "Ping":       {"id": 3,  "dir": "up",   "fields": [["id", "varint"]]},
+    "Welcome":    {"id": 32, "dir": "down", "fields": [["slot", "u8"], ["token", "string"], ["code", "string"], ["now", "f64"], ["build", "string"], ["version", "varint"], ["game", "string"]]},
+    "Patch":      {"id": 33, "dir": "down", "fields": [["version", "varint"], ["by", "u8"], ["patch", "string"]]},
+    "Refused":    {"id": 34, "dir": "down", "fields": [["reason", "string"]]},
+    "NoGame":     {"id": 35, "dir": "down", "fields": []},
+    "Full":       {"id": 36, "dir": "down", "fields": [["seats", "u8"]]},
+    "BadVersion": {"id": 37, "dir": "down", "fields": [["schema", "varint"]]},
+    "Restarting": {"id": 38, "dir": "down", "fields": []},
+    "Pong":       {"id": 39, "dir": "down", "fields": [["id", "varint"], ["now", "f64"]]}
+  }
+}

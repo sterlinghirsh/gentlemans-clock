@@ -2,7 +2,7 @@
 // still work). The clock renders only when a visible digit changes (model.msToNextChange): no animation loop, no
 // interval, and nothing at all while the page is hidden.
 import * as M from './model.js';
-import * as net from './net.js';
+import { ClockLink, NOT_FOUND, ROOM_FULL } from './net.js';
 import { LINK_TEXT, createFreeze, reloadFor, atBreak, markReload } from './link.js';
 import { qrSvg } from './qr.js';
 import { loadPrefs, savePrefs, wakeLock, unlockAudio, chime, buzz, canVibrate, canWakeLock } from './device.js';
@@ -26,6 +26,32 @@ let pendingReload = null; // a server of another build: reload at the next natur
 // restarting message until it answers again after a reconnect (freezeJoins: the connects when it froze).
 const clock = createFreeze();
 let freezeJoins = 0;
+
+// The link to a public clock (net.js); one at a time.
+const net = new ClockLink({ server: window.GC_SERVER || '', on: {
+  update: (g, { mine }) => {
+    if (game && game.public && g.join_code === game.join_code) { fromServer(); applyGame(g, mine ? 'server' : 'remote'); }
+  },
+  refused: (reason) => toast(reason),
+  link: () => renderNotice(),
+  restarting: () => {
+    // The server pauses a running turn while it restarts: show it paused, and settle a tap meanwhile at this moment.
+    if (!game || !game.public || clock.frozen) { return; }
+    clock.freeze();
+    freezeJoins = net.joins;
+    clearTimeout(tickTimer);
+    renderAll();
+  },
+  build: (build) => {
+    const key = reloadFor(PAGE_BUILD, build, tabStorage());
+    if (key && !pendingReload) { pendingReload = key; renderNotice(); maybeReload(); }
+  },
+  // The server speaks another wire: this page can't follow the clock; reload at the next break (once per pair).
+  badVersion: () => {
+    const key = reloadFor(PAGE_BUILD, 'wire', tabStorage());
+    if (key && !pendingReload) { pendingReload = key; renderNotice(); maybeReload(); }
+  },
+} });
 
 const skew = () => (game && game.public ? net.skew : 0);
 const seatKey = () => (game && game.public ? game.join_code : 'local');
@@ -83,9 +109,8 @@ async function route() {
 }
 
 async function joinPublic(code) {
-  connectNet();
   try {
-    const g = await net.send('read', { join_code: code });
+    const g = await net.open({ code });
     fromServer();
     game = g;
     lastActive = activeGuid();
@@ -93,53 +118,25 @@ async function joinPublic(code) {
   } catch (e) {
     leaveNet();
     game = null;
-    $('joinErrorText').textContent = e.message === 'Game not found.'
+    $('joinErrorText').textContent = e.message === NOT_FOUND
       ? 'No game has that code. It may be mistyped, or the game ended after a day without moves.'
-      : e.message === net.ROOM_FULL
+      : e.message === ROOM_FULL
         ? `This game is full: ${M.MAX_PLAYERS} phones are already following it. Try again when one leaves.`
         : 'The game server didn’t answer. Check the connection and try again.';
     location.replace('#joinError');
   }
 }
 
-function connectNet() {
-  net.connect({
-    onUpdate: (g) => { if (game && game.public && g.join_code === game.join_code) { fromServer(); applyGame(g, 'remote'); } },
-    onReconnect: () => { if (game && game.public) { resync(); } },
-    onLink: renderNotice,
-    onRestarting: () => {
-      // The server pauses a running turn while it restarts: show it paused, and settle a tap meanwhile at this moment.
-      if (!game || !game.public || clock.frozen) { return; }
-      clock.freeze();
-      freezeJoins = net.joins();
-      clearTimeout(tickTimer);
-      renderAll();
-    },
-    onBuild: (build) => {
-      const key = reloadFor(PAGE_BUILD, build, tabStorage());
-      if (key && !pendingReload) { pendingReload = key; renderNotice(); maybeReload(); }
-    },
-  });
-}
-
 // The page is done with the server (it left the public game): nothing held still, nothing to show.
 function leaveNet() {
-  net.disconnect();
+  net.close();
   clock.unfreeze();
   renderNotice();
 }
 
 // An answer from the server: after a restart's reconnect, its clock (already moved on by the pause) takes over again.
 function fromServer() {
-  if (clock.frozen && net.joins() > freezeJoins) { clock.unfreeze(); }
-}
-
-async function resync() {
-  try {
-    const g = await net.send('read', { join_code: game.join_code });
-    fromServer();
-    applyGame(g, 'remote');
-  } catch { /* next reconnect */ }
+  if (clock.frozen && net.joins > freezeJoins) { clock.unfreeze(); }
 }
 
 // ---------- the reconnect notice and the version reload
@@ -183,15 +180,12 @@ function applyGame(g, source) {
   renderAll(source);
 }
 
-// This phone changed the game: show it at once, then save it (locally, or to the server, whose answer wins).
+// This phone changed the game: show it at once, then save it (locally, or to the server, whose patch wins).
 function commit() {
-  game.date_updated = new Date().toISOString();
+  game.date_updated = Date.now();
   renderAll('local');
   if (!game.public) { saveLocal(); return; }
-  const sent = game;
-  net.send('update', sent).then((g) => {
-    if (game === sent || (game && game.join_code === g.join_code)) { fromServer(); applyGame(g, 'server'); }
-  }, (e) => toast(e.message));
+  if (!net.update(game)) { toast('Not connected.'); }
 }
 
 const now = () => clock.now();
@@ -339,7 +333,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') { clearTimeout(tickTimer); maybeReload(); return; }
   if (view === 'game' && game) {
     renderAll();
-    if (game.public) { resync(); }
+    if (game.public) { net.ping(); } // a link that died while hidden shows itself, and the skew is fresh
   }
 });
 
@@ -409,7 +403,7 @@ form.addEventListener('submit', (e) => {
 $('joinForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const code = M.joinCode($('joinCode').value);
-  if (!code) { toast('Join codes are five letters.'); $('joinCode').focus(); return; }
+  if (!code) { toast('Join codes are five letters or digits.'); $('joinCode').focus(); return; }
   location.hash = '#game/' + code;
 });
 
@@ -470,11 +464,10 @@ for (const [id, key] of [['prefWake', 'wakeLock'], ['prefSound', 'sound'], ['pre
 $('publicBtn').addEventListener('click', async () => {
   const btn = $('publicBtn');
   btn.disabled = true;
-  connectNet();
   try {
     const local = M.clone(game);
     local.public = true;
-    const g = await net.send('create', local);
+    const g = await net.open({ game: local });
     // Keep this phone's seat for the game's new identity.
     if (prefs.seats.local) { prefs.seats[g.join_code] = prefs.seats.local; savePrefs(prefs); }
     game = g;

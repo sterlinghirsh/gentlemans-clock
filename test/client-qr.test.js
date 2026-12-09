@@ -1,8 +1,8 @@
 // The join QR code (client/src/qr.js): upper-case scheme and host in alphanumeric mode, the fragment as it was, level L,
 // the smallest version; and a decoder (jsQR, no network) reads the drawn code back to a link that opens the game.
-const test = require('node:test');
-const assert = require('node:assert');
-const jsQR = require('jsqr');
+import test from 'node:test';
+import assert from 'node:assert';
+import jsQR from 'jsqr';
 const load = () => import('../client/src/qr.js');
 
 /** The code as RGBA pixels, `scale` px a module with a 4-module quiet zone, for jsQR. */

@@ -1,6 +1,6 @@
 // The new client's game logic (client/src/model.js): the 2013 rules, the render scheduler, saved-game loading.
-const test = require('node:test');
-const assert = require('node:assert');
+import test from 'node:test';
+import assert from 'node:assert';
 const load = () => import('../client/src/model.js');
 
 const T0 = Date.parse('2026-11-24T12:00:00Z');
@@ -72,7 +72,7 @@ test('skew: turn starts are stamped in server time', async () => {
   const M = await load();
   const g = M.newGame({ perTurn: 5, perGame: 60 }, T0);
   M.startClock(g, 0, T0, 2000); // local clock 2 s ahead
-  assert.equal(g.players[0].date_turn_started, new Date(T0 - 2000).toISOString());
+  assert.equal(g.players[0].date_turn_started, T0 - 2000);
   assert.equal(M.timeLeft(g, g.players[0], T0 + 1000, 2000).turnTimeLeft, 4);
 });
 
@@ -177,7 +177,7 @@ test('saved 2013 games load, junk does not', async () => {
   const g = M.normalizeGame(old);
   assert.equal(g.players.length, 2);
   assert.equal(g.players[0].name, 'Ann');
-  assert.equal(g.players[0].date_turn_started, '2014-03-01T10:04:00.000Z');
+  assert.equal(g.players[0].date_turn_started, Date.parse('2014-03-01T10:04:00.000Z'), 'a 2014 save\'s date, as server ms');
   assert.equal(g.players[1].color, 'red');
   assert.equal(M.activeIndex(g), 0);
   assert.equal(M.normalizeGame('not json'), null);

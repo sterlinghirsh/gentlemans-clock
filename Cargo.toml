@@ -1,0 +1,16 @@
+# Gentleman's Clock's Rust workspace: the server (crates/gc-server) on kitten's room host. Run cargo through
+# `node scripts/cargo.mjs <args>` (pnpm run cargo -- <args>), which puts the target folder under the machine's Rust build
+# root (kitten/tools/rust-build.ts), never in the checkout.
+[workspace]
+members = ["crates/gc-server"]
+resolver = "2"
+
+[profile.dev]
+opt-level = 1
+
+# A server: release speed, but a panic unwinds (kitten's room host closes the room that panicked; the others play on).
+[profile.server]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "unwind"

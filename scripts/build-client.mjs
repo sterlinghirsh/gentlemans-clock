@@ -1,5 +1,5 @@
 // Builds the static client into dist/: index.html (with the realtime origin and build id), style.css, app.js
-// (client/src bundled and minified by esbuild, socket.io-client inside), fonts/, icons/, manifest.json.
+// (client/src bundled and minified by esbuild, with kitten's link and wire code), fonts/, icons/, manifest.json.
 // Env: REALTIME_ORIGIN (the socket server; empty means the page's own origin), BUILD_ID (cache-busting query on
 // the js and css).
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

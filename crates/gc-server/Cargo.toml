@@ -1,0 +1,19 @@
+[package]
+name = "gc-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Gentleman's Clock's realtime server: public clocks as event-driven rooms on kitten's room host."
+
+# std only, like kitten.
+[dependencies]
+kitten-net = { path = "../../kitten/crates/kitten-net" }
+kitten-wire = { path = "../../kitten/crates/kitten-wire" }
+
+[[bin]]
+name = "gc-server"
+path = "src/main.rs"
+
+[[bin]]
+name = "bots"
+path = "src/bin/bots.rs"

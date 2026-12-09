@@ -1,9 +1,9 @@
 # The client (2026 rebuild)
 
 The 2013 Backbone/jQuery/Bootstrap 2/RequireJS client was replaced in November 2026 by plain HTML, CSS and ES
-modules (`client/`), bundled by esbuild into one 59 KB `app.js` (socket.io-client included) and a 17 KB stylesheet.
-The server and the wire protocol did not change (December 2026 added kitten's restart events beside them: see
-"Dropped connections and server restarts").
+modules (`client/`), bundled by esbuild into one 55 KB `app.js` and a 17 KB stylesheet (59 KB with socket.io-client,
+until December 2026). In December 2026 the server moved to Rust on kitten's room host and the wire to kitten-wire
+(`wire.schema.json`; see "Dropped connections and server restarts").
 
 ## What it is for
 
@@ -35,27 +35,34 @@ and drops away as the next slides up in its colour), sheets, toggles, presses. `
 - The clock redraws only when a visible digit changes: `model.msToNextChange` returns the time to the next
   boundary and the page sleeps that long in one `setTimeout`. Whole seconds normally; tenths only on a game-time
   countdown under 10 s. No `requestAnimationFrame`, no `setInterval`, nothing scheduled while paused or hidden.
-- socket.io runs WebSocket-only (no long-polling start).
+- One WebSocket; while a public game is open the page pings every 15 s (the server closes a socket quiet for 30 s),
+  and nothing else is sent unless someone taps.
 - The Web Audio context for the turn chime is suspended again 0.6 s after each chime.
 - Screen Wake Lock is held while a game runs (menu: Keep screen on, default on), released when paused, and asked
   for again when the page comes back into view (the browser drops it whenever the page hides).
 
 ## Dropped connections and server restarts
 
-`link.js` keeps kitten's rules for a page (kitten/README.md "Restarts"; `kitten/web/reconnect.ts`'s timings
-and words) around socket.io's own reconnection:
-- socket.io retries after 0.5 s, doubling to 4 s, each wait 50% either way at random. Nothing shows for the first
-  second; then the bar says "Reconnecting…", or "Server updating, back in a moment" once the server said
-  `kitten:restarting`. After two minutes it stops trying and says "Lost the connection to the server." (or "The server
-  is taking a while to come back.") with a Retry button.
-- The server gives each tab a resume token for the clock it opened (`kitten:token`, kept in sessionStorage, sent in
-  every handshake): back after a drop or a restart, the phone is in its game's room before it reads the game again.
+`net.js` follows a public clock over kitten's `ResumeLink` (kitten/README.md "Restarts", `kitten/web/reconnect.ts`:
+its timings and words), and `link.js` keeps the page's own rules around it:
+- Messages are kitten-wire (`wire.schema.json`). The Welcome carries the whole game; each change after it is a JSON
+  merge patch (`patch.js`), with the version, so a missed one means a fresh Welcome, and the slot of the phone that
+  tapped, so the turn cue knows its own taps.
+- Retries after 0.5 s, doubling to 4 s, with jitter. Nothing shows for the first second; then the bar says
+  "Reconnecting…", or "Server updating, back in a moment" once the server said Restarting. After two minutes it stops
+  trying and says "Lost the connection to the server." (or "The server is taking a while to come back.") with a Retry
+  button. A tap while it is down goes at the next Welcome.
+- The Welcome gives each tab a resume token for the clock (sessionStorage): back after a drop or a restart, the phone
+  takes its seat again and gets the whole game.
 - A restart pauses a running turn on the server from its save to its restore. The page holds its clock still from the
-  restarting message until the server answers after the reconnect (a tap meanwhile settles the turn at the moment the
+  Restarting message until the server answers after the reconnect (a tap meanwhile settles the turn at the moment the
   server stopped), then shows the server's clock again.
-- The server says its build as a phone connects (`kitten:build`; the page's is `window.GC_BUILD`). A page of another
-  build reloads at the next natural break (paused, finished, not in a game, or the page hidden), never mid-turn, at
-  most once per tab for a pair of builds; "A new version is out: reloading…" shows meanwhile.
+- The Welcome names the server's build (the page's is `window.GC_BUILD`); a server speaking another wire answers
+  BadVersion. A page of another build reloads at the next natural break (paused, finished, not in a game, or the page
+  hidden), never mid-turn, at most once per tab for a pair of builds; "A new version is out: reloading…" shows
+  meanwhile.
+- Codes are five letters or digits, any case. A code nobody made (or whose clock expired) is "not found"; the 51st
+  phone on a clock is told the game is full.
 
 ## The turn cue
 

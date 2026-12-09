@@ -2,14 +2,14 @@
 // Pure functions: every one takes `now` (local ms) and `skew` (local minus server ms) instead of reading clocks.
 // A game: {state, time_per_turn, time_per_game, count_up, public, join_code, players, date_created, date_updated}.
 // A player: {name, guid, color, state 'waiting'|'playing', game_time_used, turn_time_used, date_turn_started}.
-// Times are seconds; date_turn_started is a server-clock date (ISO string) or null.
+// Times are seconds; dates are the server's clock in Unix ms (date_turn_started null when no turn runs).
 
 export const COLORS = ['red', 'green', 'blue', 'black', 'white', 'yellow', 'pink', 'tan', 'gray'];
 export const MAX_PLAYERS = 50; // server/validate.js maxPlayers
 export const MAX_NAME = 12;
 
 const serverToLocal = (d, skew) => new Date(d).getTime() + skew;
-const localToServer = (ms, skew) => new Date(ms - skew).toISOString();
+const localToServer = (ms, skew) => ms - skew;
 
 export function clone(game) { return JSON.parse(JSON.stringify(game)); }
 
@@ -29,7 +29,7 @@ export function nextColor(used) {
 export function newGame({ countUp = false, perTurn = 5, perGame = 900 } = {}, now = Date.now()) {
   const game = {
     state: 'paused', time_per_turn: perTurn, time_per_game: perGame, count_up: countUp, public: false,
-    players: [], join_code: null, date_created: new Date(now).toISOString(), date_updated: new Date(now).toISOString(),
+    players: [], join_code: null, date_created: now, date_updated: now,
   };
   addPlayer(game); addPlayer(game);
   return game;
@@ -238,7 +238,7 @@ export function normalizeGame(raw) {
       color: COLORS.includes(p.color) ? p.color : 'red',
       state: p.state === 'playing' ? 'playing' : 'waiting',
       game_time_used: num(p.game_time_used, 0), turn_time_used: num(p.turn_time_used, 0),
-      date_turn_started: dts && !isNaN(dts) ? dts.toISOString() : null,
+      date_turn_started: dts && !isNaN(dts) ? dts.getTime() : null,
     });
   }
   return {
@@ -249,8 +249,9 @@ export function normalizeGame(raw) {
   };
 }
 
+// A clock's code: five letters and digits (the server makes them from letters and 2-9, without I or O), any case.
 export function joinCode(v) {
   if (typeof v !== 'string') { return null; }
   v = v.trim().toLowerCase();
-  return /^[a-z]{5}$/.test(v) ? v : null;
+  return /^[a-z0-9]{5}$/.test(v) ? v : null;
 }
