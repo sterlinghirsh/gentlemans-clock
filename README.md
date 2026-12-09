@@ -25,6 +25,9 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
 
 Run it locally: `pnpm install`, `pnpm run dev` (needs Rust), open http://127.0.0.1:7197/ (the server listens on
 127.0.0.1:3002). Test: `pnpm test` (the Rust tests, then the page's, some against the real server binary).
+Two phones in headless Chrome (muted, in a broker `gpu-browser@local` lease): `node scripts/check-page.mjs` against a
+local build and server, with a restart; `CHECK_URL=https://gmclk.com node scripts/check-page.mjs` against the live
+site, without one (it leaves one public test clock there).
 Capacity: `pnpm run bots -- stepped` or `pnpm run bots -- sockets --server <target>/release/gc-server --port 7196`.
 
 ## Limits
