@@ -22,7 +22,9 @@ use kitten_wire::json::{parse as parse_json, Value};
 
 pub use game::Game;
 
-/// The server ticks only to wake a room that is due; rooms never tick (event-driven).
+/// Not a wake rate: kitten-net ticks at it only while a room asks for `Schedule::Tick`, and these rooms never do, so the
+/// server wakes only for a message or a room's `Schedule::At` (0 timer wakes a second idle; tests/room.rs pins it). It
+/// sets the per-connection message budget (`max(2 x 10 + 10, 60)` = 60 a second) and the bots harness's step.
 pub const TICK_HZ: u32 = 10;
 /// Phones on one clock (Sterling, 2026-12-08: every timeline game's room holds 50, well above practical use).
 pub const SEATS: u32 = 50;

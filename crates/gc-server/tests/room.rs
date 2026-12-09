@@ -278,3 +278,35 @@ fn a_restart_hands_the_clock_over_and_a_running_turn_is_not_charged_the_outage()
     assert_eq!(next.r.players_resumed(), Some(1));
     assert_eq!(next.r.totals().clocks_resumed, 1);
 }
+
+/// The server's wakes and frames on a held clock (kitten's `Rooms::timer_wakes`: the simulation thread's timer wakes as
+/// kitten-net runs them; each message is one more). 50 phones on a paused clock, on a running turn nobody taps, taps of
+/// Next, and the day's expiry check. kitten/docs/server-scorecard.md, "Wakes".
+#[test]
+fn fifty_idle_phones_cost_no_wakes_a_running_turn_none_either_and_a_tap_is_one_frame_a_phone() {
+    let mut h = Host::new();
+    let w = welcome(&h.hello(1, "", "", &new_game(50))).clone();
+    for id in 2..=50 { welcome(&h.hello(id, "", &w.code, "")); }
+    let frames = |h: &Host| (1..=50).map(|id| h.got(id).0.len()).sum::<usize>();
+    frames(&h);
+    // Paused, 50 phones following: no wake in a minute, nothing sent.
+    assert_eq!(h.r.timer_wakes(60_000), 0, "an idle clock never wakes the server (TICK_HZ is a quantum, not a rate)");
+    assert_eq!(frames(&h), 0);
+    // A turn running and nobody tapping: still none (each page counts the turn down itself).
+    let mut g = parse(&w.game).unwrap();
+    h.update(1, &start_turn(&g, 0, 0.0));
+    assert_eq!(frames(&h), 50, "the tap: one Patch to each phone");
+    assert_eq!(h.r.timer_wakes(10 * 60_000), 0, "a running turn costs no wake");
+    // Next every 2 s for 10 turns: only the taps wake it, one Patch a phone each.
+    for t in 1..=10 {
+        g = start_turn(&g, t % 50, 0.0);
+        h.update(1 + (t as u64 % 50), &g);
+        assert_eq!(h.r.timer_wakes(2_000), 0);
+    }
+    assert_eq!(frames(&h), 10 * 50);
+    // The day without a move: one wake when it is up (a phone is still on it, so it looks again an hour later).
+    assert_eq!(h.r.timer_wakes(DAY), 1);
+    assert_eq!(h.r.timer_wakes(3_600_000), 1);
+    assert_eq!(frames(&h), 0, "the expiry checks send nothing");
+    assert_eq!(h.r.counters.room_ticks, 0, "a clock never ticks");
+}
