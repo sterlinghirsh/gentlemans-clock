@@ -31,7 +31,7 @@
   --safe-t: env(safe-area-inset-top, 0px);
 }
 
-/* Player colours, tuned for a black ground. "black" reads as graphite. */
+/* Player colors, tuned for a black ground. "black" reads as graphite. */
 [data-c="red"]    { --pc: #ff5f52; }
 [data-c="green"]  { --pc: #43d17a; }
 [data-c="blue"]   { --pc: #5b97ff; }
@@ -243,7 +243,7 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 #game.running #playBtn .i-pause { display: block; }
 #playBtn svg.i-play { fill: currentColor; }
 
-/* The moment this phone's player is up: a full-screen flash in their colour, gone in about a second. */
+/* The moment this phone's player is up: a full-screen flash in their color, gone in about a second. */
 .takeover {
   position: fixed; inset: 0; display: grid; place-items: center; z-index: 5; pointer-events: none;
   background: var(--pc, var(--brass)); opacity: 0; transition: opacity 420ms var(--ease);

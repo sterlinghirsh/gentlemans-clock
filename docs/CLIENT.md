@@ -8,7 +8,7 @@ until December 2026). In December 2026 the server moved to Rust on kitten's room
 ## What it is for
 
 A phone lying on a table between players. The screen is built for reading across the table and for tapping
-without looking: the current player's name and clock fill the top of the screen in their colour, the whole clock
+without looking: the current player's name and clock fill the top of the screen in their color, the whole clock
 panel is the "turn done" button, and Back / Pause / Next sit at the bottom for one thumb. The player list is below
 the clock; tap a player to rename, recolour, reorder, adjust time or remove them. Everything else (sharing, adding
 players, this phone's settings, reset, leave) is in the menu sheet. A public game's menu shows its join code, a QR
@@ -26,12 +26,12 @@ when it loads.
 ## Motion
 
 Transitions on `transform` and `opacity` only, ease-out, 160-420 ms: the turn handoff (the old player's panel fades
-and drops away as the next slides up in its colour), sheets, toggles, presses. `prefers-reduced-motion` cuts them to
+and drops away as the next slides up in its color), sheets, toggles, presses. `prefers-reduced-motion` cuts them to
 1 ms. Nothing animates while the clock sits idle, and there are no infinite animations.
 
 ## Battery
 
-- OLED black ground; the clock panel is a 14% wash of the player's colour.
+- OLED black ground; the clock panel is a 14% wash of the player's color.
 - The clock redraws only when a visible digit changes: `model.msToNextChange` returns the time to the next
   boundary and the page sleeps that long in one `setTimeout`. Whole seconds normally; tenths only on a game-time
   countdown under 10 s. No `requestAnimationFrame`, no `setInterval`, nothing scheduled while paused or hidden.
@@ -68,8 +68,8 @@ its timings and words), and `link.js` keeps the page's own rules around it:
 
 A web page can't switch on a phone screen that's off. The wake lock keeps the screen on through the game, and the
 cue makes the change unmistakable when it's on:
-- every turn change slides the clock panel to the new player's colour;
-- a phone set to "This phone plays as <player>" flashes full screen in that player's colour with YOUR TURN, keeps a
+- every turn change slides the clock panel to the new player's color;
+- a phone set to "This phone plays as <player>" flashes full screen in that player's color with YOUR TURN, keeps a
   stronger wash while it's their turn, chimes and vibrates (each toggled in the menu, default on);
 - a shared phone (nobody picked) chimes and vibrates when another phone passes the turn to it, not on its own taps.
 Vibration works on Android Chrome; iOS Safari has no Vibration API. Browsers allow sound only after the first tap

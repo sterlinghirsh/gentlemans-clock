@@ -5,7 +5,7 @@ const load = () => import('../client/src/model.js');
 
 const T0 = Date.parse('2026-11-24T12:00:00Z');
 
-test('new game: two players, paused, distinct colours', async () => {
+test('new game: two players, paused, distinct colors', async () => {
   const M = await load();
   const g = M.newGame({ perTurn: 5, perGame: 900 }, T0);
   assert.equal(g.players.length, 2);
