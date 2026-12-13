@@ -33,37 +33,65 @@ export function socketUrl(server, here = globalThis.location) {
 
 const realTimers = {
   now: () => Date.now(),
-  setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+  setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (typeof t !== 'number') /** @type {{unref?: () => void}} */ (t).unref?.(); return t; },
   clearTimeout: (t) => clearTimeout(t),
-  setInterval: (fn, ms) => { const t = setInterval(fn, ms); t.unref?.(); return t; },
+  setInterval: (fn, ms) => { const t = setInterval(fn, ms); if (typeof t !== 'number') /** @type {{unref?: () => void}} */ (t).unref?.(); return t; },
   clearInterval: (t) => clearInterval(t),
 };
 const sessionStore = () => { try { return globalThis.sessionStorage ?? null; } catch { return null; } };
+/** @param {import('./wire.ts').Msg} m */
 const bytes = (m) => encodeMsg(m).bytes();
 
+/**
+ * @typedef {import('./state-types.d.ts').ClockGame} ClockGame
+ * @typedef {import('./state-types.d.ts').PublicGame} PublicGame
+ * @typedef {{
+ *   update?: (game: PublicGame, status: {mine?: boolean, resync?: boolean}) => void,
+ *   refused?: (reason: string) => void,
+ *   link?: () => void,
+ *   restarting?: () => void,
+ *   build?: (build: string) => void,
+ *   badVersion?: () => void
+ * }} ClockHandlers
+ */
 export class ClockLink {
   /**
    * server: the server's origin ('' for the page's own); on: {update(game, {mine, resync}), refused(reason), link(),
    * restarting(), build(build), badVersion()}. WebSocket, storage, timers and timing are for tests.
+   * @param {{server?: string, on?: ClockHandlers, WebSocket?: typeof globalThis.WebSocket,
+   *   storage?: import('../../kitten/web/reconnect.ts').LinkStorage | null, timers?: typeof realTimers,
+   *   timing?: Partial<import('../../kitten/web/reconnect.ts').LinkTiming>}} options
    */
   constructor({ server = '', on = {}, WebSocket = globalThis.WebSocket, storage = sessionStore(), timers = realTimers, timing = {} } = {}) {
-    Object.assign(this, { server: server || '', on, WS: WebSocket, storage, timers, timing });
+    this.server = server || '';
+    this.on = on;
+    this.WS = WebSocket;
+    this.storage = storage;
+    this.timers = timers;
+    this.timing = timing;
+    /** @type {ResumeLink | null} */
     this.link = null;
+    /** @type {WebSocket | null} */
     this.ws = null;
     this.code = '';
     this.slot = -1;
+    /** @type {PublicGame | null} */
     this.game = null;
     this.version = 0;
     this.skew = 0; // local minus server, ms
     this.joins = 0;
+    /** @type {{resolve: (game: PublicGame) => void, reject: (error: Error) => void} | null} */
     this.pending = null; // open()'s promise callbacks until the first Welcome
+    /** @type {ClockGame | null} */
     this.waiting = null; // a tap's game while the link was down
+    /** @type {ReturnType<typeof setInterval> | null} */
     this.pinger = null;
     this.pingAt = new Map();
     this.nextPing = 1;
   }
 
-  /** Follows the clock `code`, or makes one from `game`: the game at the Welcome. */
+  /** Follows the clock `code`, or makes one from `game`.
+   * @param {{code?: string, game?: ClockGame | null}} target @returns {Promise<PublicGame>} */
   open({ code = '', game = null }) {
     this.close();
     this.code = code;
@@ -76,7 +104,7 @@ export class ClockLink {
         key, storage: this.storage,
         clock: { now: this.timers.now, setTimeout: this.timers.setTimeout, clearTimeout: this.timers.clearTimeout },
         timing: this.timing,
-        open: () => this.socket(),
+        open: () => /** @type {import('../../kitten/web/reconnect.ts').LinkSocket} */ (this.socket()),
         hello: (token) => bytes({ type: 'Hello', schema: SCHEMA_HASH, token, room: this.code, game: this.code ? '' : making }),
         message: (data) => this.message(data),
       });
@@ -135,14 +163,16 @@ export class ClockLink {
     }
   }
 
+  /** @param {import('./wire.ts').WelcomeMsg} w */
   welcome(w) {
     const first = this.code === '';
     this.code = w.code;
     this.slot = w.slot;
     this.version = w.version;
-    this.game = JSON.parse(w.game);
+    const game = /** @type {PublicGame} */ (JSON.parse(w.game));
+    this.game = game;
     this.skew = Math.round(this.timers.now() - w.now);
-    this.link.joined(w.token);
+    /** @type {ResumeLink} */ (this.link).joined(w.token);
     // A clock this tab made: its token is kept under the clock's code too, so a reload of #game/<code> resumes it.
     if (first) { try { this.storage?.setItem(tokenKey(this.server || 'here', w.code), w.token); } catch { /* no resume */ } }
     ++this.joins;
@@ -153,14 +183,14 @@ export class ClockLink {
     if (this.pending) {
       const p = this.pending;
       this.pending = null;
-      p.resolve(structuredClone(this.game));
+      p.resolve(structuredClone(game));
     } else if (this.waiting !== null) {
       // A tap made while the link was down goes now; its patch brings the page the server's version.
       const g = this.waiting;
       this.waiting = null;
       this.send(g);
     } else {
-      this.on.update?.(structuredClone(this.game), { resync: true });
+      this.on.update?.(structuredClone(game), { resync: true });
     }
   }
 
@@ -171,8 +201,9 @@ export class ClockLink {
       return;
     }
     this.version = p.version;
-    this.game = mergePatch(this.game, JSON.parse(p.patch));
-    this.on.update?.(structuredClone(this.game), { mine: p.by === this.slot });
+    const game = /** @type {PublicGame} */ (mergePatch(this.game, JSON.parse(p.patch)));
+    this.game = game;
+    this.on.update?.(structuredClone(game), { mine: p.by === this.slot });
   }
 
   /** The phone's game after a tap. */

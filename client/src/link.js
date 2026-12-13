@@ -11,6 +11,7 @@ export { LINK_TEXT } from '../../kitten/web/reconnect.ts';
  * the moment the server stopped.
  */
 export function createFreeze(read = () => Date.now()) {
+  /** @type {number | null} */
   let at = null;
   return {
     now: () => (at === null ? read() : at),

@@ -4,6 +4,9 @@
 // A player: {name, guid, color, state 'waiting'|'playing', game_time_used, turn_time_used, date_turn_started}.
 // Times are seconds; dates are the server's clock in Unix ms (date_turn_started null when no turn runs).
 
+/** @typedef {import('./state-types.d.ts').ClockGame} ClockGame */
+/** @typedef {import('./state-types.d.ts').Player} Player */
+
 export const COLORS = ['red', 'green', 'blue', 'black', 'white', 'yellow', 'pink', 'tan', 'gray'];
 export const MAX_PLAYERS = 50; // server/validate.js maxPlayers
 export const MAX_NAME = 12;
@@ -26,7 +29,9 @@ export function nextColor(used) {
   return free.length ? free[0] : COLORS[Math.floor(Math.random() * COLORS.length)];
 }
 
+/** @returns {ClockGame} */
 export function newGame({ countUp = false, perTurn = 5, perGame = 900 } = {}, now = Date.now()) {
+  /** @type {ClockGame} */
   const game = {
     state: 'paused', time_per_turn: perTurn, time_per_game: perGame, count_up: countUp, public: false,
     players: [], join_code: null, date_created: now, date_updated: now,
@@ -35,28 +40,34 @@ export function newGame({ countUp = false, perTurn = 5, perGame = 900 } = {}, no
   return game;
 }
 
+/** @param {ClockGame} game */
 export function addPlayer(game) {
   if (game.players.length >= MAX_PLAYERS) { return null; }
+  /** @type {Player} */
   const p = {
     name: 'Player ' + (game.players.length + 1), game_time_used: 0, turn_time_used: 0, state: 'waiting',
-    color: nextColor(game.players.map((x) => x.color)), guid: makeId(40), date_turn_started: null,
+    color: nextColor(game.players.map((x) => x.color)), guid: makeId(40, false), date_turn_started: null,
   };
   game.players.push(p);
   return p;
 }
 
+/** @param {ClockGame} game */
 export function activeIndex(game) {
+  /** @type {number | null} */
   let k = null;
   game.players.forEach((p, i) => { if (p.state === 'playing') { k = i; } });
   return k;
 }
 
+/** @param {ClockGame} game */
 export function activePlayer(game) {
   const k = activeIndex(game);
   return k === null ? null : game.players[k];
 }
 
 // {gameTimeLeft, turnTimeLeft} in seconds: time left counting down, time used counting up.
+/** @param {ClockGame} game */
 export function timeLeft(game, player, now, skew = 0) {
   let g, t;
   if (game.count_up) { g = player.game_time_used; t = player.turn_time_used; }
@@ -90,6 +101,7 @@ function settle(game, p, now, skew, endTurn) {
 }
 
 // Start (or resume) the clock with player `key` (default: whoever is playing, else the first).
+/** @param {ClockGame} game @param {number | null | undefined} key */
 export function startClock(game, key, now, skew = 0) {
   const n = game.players.length;
   if (n === 0) { return game; }
@@ -108,6 +120,7 @@ export function startClock(game, key, now, skew = 0) {
   return game;
 }
 
+/** @param {ClockGame} game */
 export function pauseClock(game, now, skew = 0) {
   if (game.players.length === 0) { return game; }
   for (const p of game.players) {
@@ -117,6 +130,7 @@ export function pauseClock(game, now, skew = 0) {
   return game;
 }
 
+/** @param {ClockGame} game */
 export function resetClock(game) {
   for (const p of game.players) {
     p.game_time_used = 0; p.turn_time_used = 0; p.date_turn_started = null; p.state = 'waiting';
@@ -125,17 +139,20 @@ export function resetClock(game) {
   return game;
 }
 
+/** @param {ClockGame} game */
 export function nextPlayer(game, now, skew = 0) {
   const k = activeIndex(game);
   return startClock(game, k === null ? 0 : (k + 1) % game.players.length, now, skew);
 }
 
+/** @param {ClockGame} game */
 export function prevPlayer(game, now, skew = 0) {
   const n = game.players.length;
   const k = activeIndex(game);
   return startClock(game, k === null ? n - 1 : (n + k - 1) % n, now, skew);
 }
 
+/** @param {ClockGame} game */
 export function movePlayer(game, guid, delta) {
   const i = game.players.findIndex((p) => p.guid === guid);
   const j = i + delta;
@@ -144,6 +161,7 @@ export function movePlayer(game, guid, delta) {
   return true;
 }
 
+/** @param {ClockGame} game */
 export function removePlayer(game, guid) {
   const i = game.players.findIndex((p) => p.guid === guid);
   if (i < 0) { return false; }
@@ -153,6 +171,7 @@ export function removePlayer(game, guid) {
 }
 
 // Set a player's game time shown (left, or used when counting up), as the 2013 edit form did.
+/** @param {ClockGame} game */
 export function setPlayerTime(game, guid, seconds, now, skew = 0) {
   const p = game.players.find((x) => x.guid === guid);
   if (!p) { return; }
@@ -181,6 +200,7 @@ export function formatTime(seconds, tenths = false) {
 }
 
 // What a player's clock shows now: strings, and which values are ticking.
+/** @param {ClockGame} game */
 export function display(game, player, now, skew = 0) {
   const { gameTimeLeft: g, turnTimeLeft: t } = timeLeft(game, player, now, skew);
   const running = game.state === 'active' && player.state === 'playing' && player.date_turn_started != null;
@@ -196,6 +216,7 @@ export function display(game, player, now, skew = 0) {
 
 // Milliseconds until any visible digit of the game changes; Infinity when nothing runs.
 // The render loop sleeps exactly this long: no animation frames, no 1 s polling.
+/** @param {ClockGame} game */
 export function msToNextChange(game, now, skew = 0) {
   if (game.state !== 'active') { return Infinity; }
   const p = activePlayer(game);
@@ -223,22 +244,24 @@ export function msToNextChange(game, now, skew = 0) {
 // --- saved games
 
 // A saved local game (localStorage 'localGame', the 2013 format) checked and cleaned; null if unusable.
+/** @returns {ClockGame | null} */
 export function normalizeGame(raw) {
   let g = raw;
   if (typeof g === 'string') { try { g = JSON.parse(g); } catch { return null; } }
   if (!g || typeof g !== 'object' || !Array.isArray(g.players)) { return null; }
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  /** @type {Player[]} */
   const players = [];
   for (const p of g.players.slice(0, MAX_PLAYERS)) {
     if (!p || typeof p !== 'object') { continue; }
     const dts = p.date_turn_started ? new Date(p.date_turn_started) : null;
     players.push({
       name: String(p.name || 'Player').slice(0, MAX_NAME) || 'Player',
-      guid: typeof p.guid === 'string' && /^[A-Za-z0-9]{1,64}$/.test(p.guid) ? p.guid : makeId(40),
+      guid: typeof p.guid === 'string' && /^[A-Za-z0-9]{1,64}$/.test(p.guid) ? p.guid : makeId(40, false),
       color: COLORS.includes(p.color) ? p.color : 'red',
       state: p.state === 'playing' ? 'playing' : 'waiting',
       game_time_used: num(p.game_time_used, 0), turn_time_used: num(p.turn_time_used, 0),
-      date_turn_started: dts && !isNaN(dts) ? dts.getTime() : null,
+      date_turn_started: dts && !isNaN(dts.getTime()) ? dts.getTime() : null,
     });
   }
   return {

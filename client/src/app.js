@@ -7,20 +7,41 @@ import { LINK_TEXT, createFreeze, reloadFor, atBreak, markReload } from './link.
 import { qrSvg } from './qr.js';
 import { loadPrefs, savePrefs, wakeLock, unlockAudio, chime, buzz, canVibrate, canWakeLock } from './device.js';
 
+/** @typedef {import('./state-types.d.ts').ClockGame} ClockGame */
+/**
+ * @typedef {{
+ *   newGameForm: HTMLFormElement, joinForm: HTMLFormElement, playerForm: HTMLFormElement,
+ *   joinCode: HTMLInputElement, prefWake: HTMLInputElement, prefSound: HTMLInputElement,
+ *   prefVibrate: HTMLInputElement, seat: HTMLSelectElement,
+ *   prevBtn: HTMLButtonElement, nextBtn: HTMLButtonElement, playBtn: HTMLButtonElement,
+ *   addPlayerBtn: HTMLButtonElement, publicBtn: HTMLButtonElement, moveUp: HTMLButtonElement, moveDown: HTMLButtonElement,
+ *   menu: HTMLDialogElement, playerSheet: HTMLDialogElement, confirm: HTMLDialogElement
+ * }} ClockControls
+ */
+
 const LOCAL_KEY = 'localGame';
 const PAGE_BUILD = window.GC_BUILD || 'dev';
-const $ = (id) => document.getElementById(id);
+/** All these IDs belong to the clock's own HTML.
+ * @template {string} Id @param {Id} id
+ * @returns {Id extends keyof ClockControls ? ClockControls[Id] : HTMLElement}
+ */
+const $ = id => /** @type {Id extends keyof ClockControls ? ClockControls[Id] : HTMLElement} */ (document.getElementById(id));
 const views = ['home', 'newGame', 'joinError', 'game'];
 
+/** @type {ClockGame | null} */
 let game = null;          // the game on screen
 let view = 'home';
 let prefs = loadPrefs();
 let tickTimer = 0;
 let structureKey = '';
+/** @type {string | null} */
 let lastActive = null;    // guid of the player whose turn it was at the last render
+/** @type {string | null} */
 let editing = null;       // guid in the player sheet
+/** @type {number | null} */
 let editStart = null;     // the time fields as first shown
 let ignoreHash = false;
+/** @type {string | null} */
 let pendingReload = null; // a server of another build: reload at the next natural break (link.js reloadFor)
 // The clock the page reads: held still while the server restarts (it pauses a running turn meanwhile), from its
 // restarting message until it answers again after a reconnect (freezeJoins: the connects when it froze).
@@ -54,7 +75,7 @@ const net = new ClockLink({ server: window.GC_SERVER || '', on: {
 } });
 
 const skew = () => (game && game.public ? net.skew : 0);
-const seatKey = () => (game && game.public ? game.join_code : 'local');
+const seatKey = () => (game && game.public ? publicCode(game) : 'local');
 const mySeat = () => prefs.seats[seatKey()] || null;
 
 const lock = wakeLock(() => view === 'game' && !!game && game.state === 'active' && prefs.wakeLock);
@@ -118,9 +139,10 @@ async function joinPublic(code) {
   } catch (e) {
     leaveNet();
     game = null;
-    $('joinErrorText').textContent = e.message === NOT_FOUND
+    const message = /** @type {Error} */ (e).message;
+    $('joinErrorText').textContent = message === NOT_FOUND
       ? 'No game has that code. It may be mistyped, or the game ended after a day without moves.'
-      : e.message === ROOM_FULL
+      : message === ROOM_FULL
         ? `This game is full: ${M.MAX_PLAYERS} phones are already following it. Try again when one leaves.`
         : 'The game server didn’t answer. Check the connection and try again.';
     location.replace('#joinError');
@@ -175,6 +197,7 @@ function activeGuid(g = game) {
 }
 
 // A new game state from the server or another phone.
+/** @param {ClockGame} g */
 function applyGame(g, source) {
   game = g;
   renderAll(source);
@@ -182,27 +205,34 @@ function applyGame(g, source) {
 
 // This phone changed the game: show it at once, then save it (locally, or to the server, whose patch wins).
 function commit() {
-  game.date_updated = Date.now();
+  const current = onScreenGame();
+  current.date_updated = Date.now();
   renderAll('local');
-  if (!game.public) { saveLocal(); return; }
-  if (!net.update(game)) { toast('Not connected.'); }
+  if (!current.public) { saveLocal(); return; }
+  if (!net.update(current)) { toast('Not connected.'); }
 }
 
 const now = () => clock.now();
 
+// The game controls are only available while a clock is on screen.
+const onScreenGame = () => /** @type {ClockGame} */ (game);
+const publicCode = (/** @type {ClockGame} */ g) => /** @type {string} */ (g.join_code);
+
 // ---------- the turn cue
 
-function turnChanged(source) {
-  const guid = activeGuid();
+/** @param {ClockGame} current @param {string} [source] */
+function turnChanged(current, source) {
+  const active = M.activePlayer(current);
+  const guid = active?.guid ?? null;
   if (guid === lastActive) { return; }
   lastActive = guid;
-  if (!guid || view !== 'game') { return; }
+  if (!active || !guid || view !== 'game') { return; }
   const seat = mySeat();
   const mine = seat ? guid === seat : source === 'remote';
   if (!mine) { return; }
   if (seat) {
     const t = $('takeover');
-    t.dataset.c = M.activePlayer(game).color;
+    t.dataset.c = active.color;
     t.classList.add('on');
     setTimeout(() => t.classList.remove('on'), 1100);
   }
@@ -212,18 +242,20 @@ function turnChanged(source) {
 
 // ---------- rendering
 
+/** @param {string} [source] */
 function renderAll(source) {
   if (view !== 'game' || !game) { return; }
-  buildStructure();
-  renderState();
-  renderTimes();
-  turnChanged(source);
+  buildStructure(game);
+  renderState(game);
+  renderTimes(game);
+  turnChanged(game, source);
   schedule();
   lock.sync();
   maybeReload();
 }
 
-function buildStructure() {
+/** @param {ClockGame} game */
+function buildStructure(game) {
   const key = JSON.stringify([game.count_up, game.players.map((p) => [p.guid, p.name, p.color])]);
   if (key === structureKey) { return; }
   structureKey = key;
@@ -257,6 +289,7 @@ function buildStructure() {
   renderSeat();
 }
 
+/** @template {keyof HTMLElementTagNameMap} Tag @param {Tag} tag @param {string} [cls] @param {string} [text] */
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) { e.className = cls; }
@@ -267,7 +300,8 @@ function el(tag, cls, text) {
 function setText(node, text) { if (node.textContent !== text) { node.textContent = text; } }
 function setClass(node, cls, on) { if (node.classList.contains(cls) !== on) { node.classList.toggle(cls, on); } }
 
-function renderState() {
+/** @param {ClockGame} game */
+function renderState(game) {
   const active = M.activeIndex(game);
   const shownIdx = active === null ? 0 : active;
   const shown = game.players[shownIdx];
@@ -295,11 +329,12 @@ function renderState() {
   $('prevBtn').disabled = game.players.length < 2;
   $('nextBtn').disabled = game.players.length === 0;
   $('playBtn').disabled = game.players.length === 0;
-  setText($('shareChip'), game.public ? game.join_code.toUpperCase() : 'This phone');
+  setText($('shareChip'), game.public ? publicCode(game).toUpperCase() : 'This phone');
   setClass($('shareChip'), 'public', !!game.public);
 }
 
-function renderTimes() {
+/** @param {ClockGame} game */
+function renderTimes(game) {
   const t = now();
   const s = skew();
   const layers = $('layers').children;
@@ -316,7 +351,7 @@ function renderTimes() {
       setClass(layer, 'out', d.out);
       setClass(layer, 'tenths', d.game.includes('.') || d.turn.includes('.'));
     }
-    const row = rows[i] && rows[i].firstChild;
+    const row = rows[i] && rows[i].firstElementChild;
     if (row) { setText(row.children[2], d.game); setClass(row, 'out', d.out); }
   });
 }
@@ -326,7 +361,7 @@ function schedule() {
   if (view !== 'game' || !game || document.visibilityState !== 'visible' || clock.frozen) { return; }
   const ms = M.msToNextChange(game, now(), skew());
   if (ms === Infinity) { return; }
-  tickTimer = setTimeout(() => { renderTimes(); schedule(); }, ms);
+  tickTimer = setTimeout(() => { renderTimes(onScreenGame()); schedule(); }, ms);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -363,7 +398,7 @@ $('playBtn').addEventListener('click', () => {
   commit();
 });
 $('roster').addEventListener('click', (e) => {
-  const b = e.target.closest('.prow');
+  const b = /** @type {HTMLButtonElement | null} */ (/** @type {Element} */ (e.target).closest('.prow'));
   if (b) { openPlayer(b.dataset.guid); }
 });
 $('menuBtn').addEventListener('click', openMenu);
@@ -376,26 +411,26 @@ document.addEventListener('pointerdown', unlockAudio, { capture: true, passive: 
 
 const form = $('newGameForm');
 function hms(prefix, root = form) {
-  const v = (n) => Math.max(0, parseInt(root.querySelector(`[name=${prefix}${n}]`).value, 10) || 0);
+  const v = (n) => Math.max(0, parseInt(/** @type {HTMLInputElement} */ (root.querySelector(`[name=${prefix}${n}]`)).value, 10) || 0);
   return v('h') * 3600 + v('m') * 60 + v('s');
 }
 function setHms(prefix, seconds, root = form) {
   const s = Math.max(0, Math.round(seconds));
-  root.querySelector(`[name=${prefix}h]`).value = Math.floor(s / 3600);
-  root.querySelector(`[name=${prefix}m]`).value = Math.floor((s % 3600) / 60);
-  root.querySelector(`[name=${prefix}s]`).value = s % 60;
+  /** @type {HTMLInputElement} */ (root.querySelector(`[name=${prefix}h]`)).value = String(Math.floor(s / 3600));
+  /** @type {HTMLInputElement} */ (root.querySelector(`[name=${prefix}m]`)).value = String(Math.floor((s % 3600) / 60));
+  /** @type {HTMLInputElement} */ (root.querySelector(`[name=${prefix}s]`)).value = String(s % 60);
 }
 form.addEventListener('change', () => {
-  form.classList.toggle('up', form.dir.value === 'up');
+  form.classList.toggle('up', /** @type {RadioNodeList} */ (form.elements.namedItem('dir')).value === 'up');
 });
-form.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
-  setHms('turn_', +c.dataset.turn);
-  setHms('game_', +c.dataset.game);
+/** @type {NodeListOf<HTMLButtonElement>} */ (form.querySelectorAll('.chip')).forEach((c) => c.addEventListener('click', () => {
+  setHms('turn_', Number(c.dataset.turn));
+  setHms('game_', Number(c.dataset.game));
 }));
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   leaveNet();
-  game = M.newGame({ countUp: form.dir.value === 'up', perTurn: hms('turn_'), perGame: hms('game_') });
+  game = M.newGame({ countUp: /** @type {RadioNodeList} */ (form.elements.namedItem('dir')).value === 'up', perTurn: hms('turn_'), perGame: hms('game_') });
   saveLocal();
   if (location.hash === '#game/new') { enterGame(); } else { location.hash = '#game/new'; }
 });
@@ -413,7 +448,7 @@ function openMenu() {
   if (!game) { return; }
   $('sharePublic').hidden = !game.public;
   $('sharePrivate').hidden = !!game.public;
-  setText($('menuCode'), game.public ? game.join_code.toUpperCase() : '');
+  setText($('menuCode'), game.public ? publicCode(game).toUpperCase() : '');
   renderQr();
   $('addPlayerBtn').disabled = game.players.length >= M.MAX_PLAYERS;
   $('prefWake').checked = prefs.wakeLock;
@@ -426,10 +461,10 @@ function openMenu() {
 }
 
 // The join QR code: this page's link to the game (client/src/qr.js draws it compact), redrawn only for a new code.
-function joinUrl() { return location.origin + location.pathname + '#game/' + game.join_code; }
+function joinUrl() { return location.origin + location.pathname + '#game/' + publicCode(onScreenGame()); }
 function renderQr() {
   const box = $('menuQr');
-  const url = game.public ? joinUrl() : '';
+  const url = onScreenGame().public ? joinUrl() : '';
   if (box.dataset.url === url) { return; }
   box.dataset.url = url;
   box.innerHTML = url ? qrSvg(url) : '';
@@ -446,14 +481,15 @@ function renderSeat() {
 }
 
 $('seat').addEventListener('change', (e) => {
-  if (e.target.value) { prefs.seats[seatKey()] = e.target.value; } else { delete prefs.seats[seatKey()]; }
+  const { value } = /** @type {HTMLSelectElement} */ (e.target);
+  if (value) { prefs.seats[seatKey()] = value; } else { delete prefs.seats[seatKey()]; }
   savePrefs(prefs);
   lastActive = activeGuid();
-  renderState();
+  renderState(onScreenGame());
 });
-for (const [id, key] of [['prefWake', 'wakeLock'], ['prefSound', 'sound'], ['prefVibrate', 'vibrate']]) {
+for (const [id, key] of /** @type {const} */ ([['prefWake', 'wakeLock'], ['prefSound', 'sound'], ['prefVibrate', 'vibrate']])) {
   $(id).addEventListener('change', (e) => {
-    prefs[key] = e.target.checked;
+    prefs[key] = /** @type {HTMLInputElement} */ (e.target).checked;
     savePrefs(prefs);
     lock.sync();
     if (key === 'sound' && prefs.sound) { chime(); }
@@ -465,7 +501,7 @@ $('publicBtn').addEventListener('click', async () => {
   const btn = $('publicBtn');
   btn.disabled = true;
   try {
-    const local = M.clone(game);
+    const local = M.clone(onScreenGame());
     local.public = true;
     const g = await net.open({ game: local });
     // Keep this phone's seat for the game's new identity.
@@ -476,7 +512,7 @@ $('publicBtn').addEventListener('click', async () => {
     renderAll('server');
     openMenu();
   } catch (e) {
-    toast(e.message);
+    toast(/** @type {Error} */ (e).message);
   } finally { btn.disabled = false; }
 });
 
@@ -484,16 +520,16 @@ $('shareBtn').addEventListener('click', share);
 async function share() {
   const url = joinUrl();
   try {
-    if (navigator.share) { await navigator.share({ title: 'Gentleman’s Clock', text: `Join code ${game.join_code.toUpperCase()}`, url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'Gentleman’s Clock', text: `Join code ${publicCode(onScreenGame()).toUpperCase()}`, url }); return; }
     await navigator.clipboard.writeText(url);
     toast('Link copied');
   } catch (e) {
-    if (e && e.name !== 'AbortError') { toast(`Code ${game.join_code.toUpperCase()}`); }
+    if (e && /** @type {Error} */ (e).name !== 'AbortError') { toast(`Code ${publicCode(onScreenGame()).toUpperCase()}`); }
   }
 }
 
 $('addPlayerBtn').addEventListener('click', () => {
-  const p = M.addPlayer(game);
+  const p = M.addPlayer(onScreenGame());
   if (!p) { return; }
   commit();
   closeSheet($('menu'));
@@ -502,13 +538,13 @@ $('addPlayerBtn').addEventListener('click', () => {
 
 $('resetBtn').addEventListener('click', async () => {
   if (!(await ask('Reset the clock? Every player’s time goes back to the start.', 'Reset'))) { return; }
-  M.resetClock(game);
+  M.resetClock(onScreenGame());
   commit();
   closeSheet($('menu'));
 });
 
 $('quitBtn').addEventListener('click', async () => {
-  const msg = game.public
+  const msg = onScreenGame().public
     ? 'Leave this game? Others keep playing; you can rejoin with the code.'
     : 'Leave this game? It stays saved on this phone and you can resume it from the start screen.';
   if (!(await ask(msg, 'Leave'))) { return; }
@@ -519,11 +555,12 @@ $('quitBtn').addEventListener('click', async () => {
 // ---------- player sheet
 
 function openPlayer(guid) {
-  const p = game && game.players.find((x) => x.guid === guid);
-  if (!p) { return; }
+  const current = game;
+  const p = current?.players.find((x) => x.guid === guid);
+  if (!current || !p) { return; }
   editing = guid;
   const f = $('playerForm');
-  f.name.value = p.name;
+  /** @type {HTMLInputElement} */ (f.elements.namedItem('name')).value = p.name;
   setText($('playerTitle'), p.name);
   const sw = $('swatches');
   sw.querySelectorAll('label').forEach((l) => l.remove());
@@ -536,13 +573,13 @@ function openPlayer(guid) {
     l.append(r);
     sw.append(l);
   }
-  const d = M.timeLeft(game, p, now(), skew());
-  setText($('playerTimeLabel'), game.count_up ? 'Game time used' : 'Game time left');
+  const d = M.timeLeft(current, p, now(), skew());
+  setText($('playerTimeLabel'), current.count_up ? 'Game time used' : 'Game time left');
   setHms('', d.gameTimeLeft, f);
   editStart = hms('', f);
-  const i = game.players.indexOf(p);
+  const i = current.players.indexOf(p);
   $('moveUp').disabled = i === 0;
-  $('moveDown').disabled = i === game.players.length - 1;
+  $('moveDown').disabled = i === current.players.length - 1;
   openSheet($('playerSheet'));
 }
 
@@ -551,25 +588,25 @@ $('playerSheet').addEventListener('close', () => {
   const p = game && game.players.find((x) => x.guid === editing);
   if (sheet.returnValue === 'save' && p) {
     const f = $('playerForm');
-    p.name = (f.name.value.trim() || p.name).slice(0, M.MAX_NAME);
-    p.color = f.color.value || p.color;
+    p.name = (/** @type {HTMLInputElement} */ (f.elements.namedItem('name')).value.trim() || p.name).slice(0, M.MAX_NAME);
+    p.color = /** @type {RadioNodeList} */ (f.elements.namedItem('color')).value || p.color;
     const t = hms('', f);
-    if (t !== editStart) { M.setPlayerTime(game, p.guid, t, now(), skew()); }
+    if (t !== editStart) { M.setPlayerTime(onScreenGame(), p.guid, t, now(), skew()); }
     commit();
   }
   editing = null;
 });
 
-for (const [id, delta] of [['moveUp', -1], ['moveDown', 1]]) {
+for (const [id, delta] of /** @type {const} */ ([['moveUp', -1], ['moveDown', 1]])) {
   $(id).addEventListener('click', () => {
-    if (M.movePlayer(game, editing, delta)) { commit(); openPlayer(editing); }
+    if (M.movePlayer(onScreenGame(), editing, delta)) { commit(); openPlayer(editing); }
   });
 }
 
 $('removePlayer').addEventListener('click', async () => {
-  const p = game.players.find((x) => x.guid === editing);
+  const p = onScreenGame().players.find((x) => x.guid === editing);
   if (!p || !(await ask(`Remove ${p.name}? Their time can’t be brought back.`, 'Remove'))) { return; }
-  M.removePlayer(game, p.guid);
+  M.removePlayer(onScreenGame(), p.guid);
   closeSheet($('playerSheet'));
   commit();
 });
@@ -580,10 +617,10 @@ function openSheet(d) {
   if (!d.open) { d.returnValue = ''; d.showModal(); }
 }
 function closeSheet(d) { if (d.open) { d.close(); } }
-function closeSheets() { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
+function closeSheets() { /** @type {NodeListOf<HTMLDialogElement>} */ (document.querySelectorAll('dialog[open]')).forEach((d) => d.close()); }
 
 // Tap outside a sheet closes it.
-document.querySelectorAll('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => {
+/** @type {NodeListOf<HTMLDialogElement>} */ (document.querySelectorAll('dialog.sheet')).forEach((d) => d.addEventListener('click', (e) => {
   if (e.target === d) { d.close('cancel'); }
 }));
 

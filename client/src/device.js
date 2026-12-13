@@ -3,6 +3,7 @@
 const PREFS_KEY = 'gcPrefs';
 const DEFAULT_PREFS = { wakeLock: true, sound: true, vibrate: true, seats: {} };
 
+/** @returns {import('./state-types.d.ts').Prefs} */
 export function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
@@ -20,6 +21,7 @@ export const canWakeLock = typeof navigator !== 'undefined' && 'wakeLock' in nav
 // --- Screen Wake Lock: held while `want()` says so and the page is visible; the browser drops it when the page
 // hides, so it's asked for again on every return.
 export function wakeLock(want) {
+  /** @type {WakeLockSentinel | null} */
   let lock = null;
   let pending = false;
   async function sync() {
@@ -50,6 +52,7 @@ export function wakeLock(want) {
 // --- Sound: one short two-note chime from an oscillator (no audio file). The context is created on the first
 // tap (browsers allow audio only after a gesture) and suspended again after each chime, so the audio hardware
 // isn't kept awake while the phone sits on the table.
+/** @type {AudioContext | null} */
 let ctx = null;
 let suspendTimer = 0;
 
