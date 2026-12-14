@@ -97,12 +97,13 @@ pub fn parse_stored(text: &str) -> Result<Game, String> {
 }
 
 /// The 2013 server's turn rules on an update (`new`, checked) against the clock as it was (`stored`), at `now` (ms):
-/// matched by position, a new player starts waiting at zero; a turn that starts is stamped with the server's clock; a
-/// turn that ends is reset; no players pauses the clock.
+/// matched by guid (the 2013 server matched by position, so moving or removing a player restarted a running turn), a
+/// new player starts waiting at zero; a turn that starts or resumes is stamped with the server's clock; a turn that ends
+/// is reset; no players pauses the clock.
 pub fn turn_rules(stored: &Game, new: &mut Game, now: f64) {
     let paused = new.state == "paused";
-    for (k, p) in new.players.iter_mut().enumerate() {
-        let Some(db) = stored.players.get(k) else {
+    for p in new.players.iter_mut() {
+        let Some(db) = stored.players.iter().find(|s| s.guid == p.guid) else {
             p.state = "waiting";
             p.date_turn_started = None;
             p.game_time_used = 0.0;
@@ -111,7 +112,7 @@ pub fn turn_rules(stored: &Game, new: &mut Game, now: f64) {
         };
         if p.game_time_used == 0.0 && p.turn_time_used == 0.0 && p.date_turn_started.is_none() && p.state == "waiting" && paused {
             // A reset player: nothing to do.
-        } else if p.date_turn_started.is_some() && p.state == "playing" && db.date_turn_started.is_none() && db.state == "waiting" {
+        } else if p.date_turn_started.is_some() && p.state == "playing" && db.date_turn_started.is_none() {
             p.date_turn_started = Some(now);
         } else if db.date_turn_started.is_some() && db.state == "playing" && p.state == "waiting" {
             p.turn_time_used = 0.0;
@@ -187,6 +188,35 @@ mod tests {
         assert_eq!(parse(r#"{"players":[{"name":"a","guid":"b-c"}]}"#), Err("Invalid player."));
         assert_eq!(parse(r#"{"players":[{"name":"a"}]}"#), Err("Invalid player."));
         assert!(parse(r#"{}"#).unwrap().players.is_empty());
+    }
+
+    fn two(state: &str, p0: &str, p1: &str) -> Game {
+        parse(&format!(r#"{{"state":"{state}","players":[{{"name":"a","guid":"a",{p0}}},{{"name":"b","guid":"b",{p1}}}]}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_running_turn_keeps_its_start_when_the_players_are_reordered_or_one_is_removed() {
+        // Bob's turn runs from 1000; Alice is waiting with 30 s of game time used.
+        let stored = two("active", r#""state":"waiting","game_time_used":30"#, r#""state":"playing","date_turn_started":1000"#);
+        // Bob moved above Alice: still Bob's turn from 1000, and Alice keeps her time.
+        let mut moved = Game { players: vec![stored.players[1].clone(), stored.players[0].clone()], ..stored.clone() };
+        turn_rules(&stored, &mut moved, 5000.0);
+        assert_eq!(moved.players[0].date_turn_started, Some(1000.0), "Bob's turn isn't restarted by a move");
+        assert_eq!(moved.players[1].game_time_used, 30.0);
+        // Alice removed: Bob, now first, keeps his start too.
+        let mut removed = Game { players: vec![stored.players[1].clone()], ..stored.clone() };
+        turn_rules(&stored, &mut removed, 5000.0);
+        assert_eq!(removed.players[0].date_turn_started, Some(1000.0));
+    }
+
+    #[test]
+    fn a_turn_resumed_from_a_pause_is_stamped_with_the_servers_clock() {
+        // Paused mid-turn: Bob is still playing, with no start. The phone resumes it with its own stamp (made before a
+        // restart's outage, say); the server's clock decides when it starts again.
+        let stored = two("paused", r#""state":"waiting""#, r#""state":"playing","turn_time_used":1.5"#);
+        let mut resumed = two("active", r#""state":"waiting""#, r#""state":"playing","turn_time_used":1.5,"date_turn_started":1000"#);
+        turn_rules(&stored, &mut resumed, 9000.0);
+        assert_eq!((resumed.players[1].date_turn_started, resumed.players[1].turn_time_used), (Some(9000.0), 1.5));
     }
 
     #[test]
