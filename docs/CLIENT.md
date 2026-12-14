@@ -51,7 +51,9 @@ its timings and words), and `link.js` keeps the page's own rules around it:
 - Retries after 0.5 s, doubling to 4 s, with jitter. Nothing shows for the first second; then the bar says
   "Reconnecting…", or "Server updating, back in a moment" once the server said Restarting. After two minutes it stops
   trying and says "Lost the connection to the server." (or "The server is taking a while to come back.") with a Retry
-  button. A tap while it is down goes at the next Welcome.
+  button. A tap while it is down goes at the next Welcome, if the clock is still at the version the tap was made on (a
+  restart keeps the version). If another phone moved meanwhile, the tap would undo that move: it is dropped, the page
+  shows the server's game and a toast says the tap didn't go through.
 - The Welcome gives each tab a resume token for the clock (sessionStorage): back after a drop or a restart, the phone
   takes its seat again and gets the whole game.
 - A restart pauses a running turn on the server from its save to its restore. The page holds its clock still from the

@@ -271,6 +271,7 @@ fn a_restart_hands_the_clock_over_and_a_running_turn_is_not_charged_the_outage()
     let back = next.hello(1, &w.token, &w.code, "");
     let wb = welcome(&back);
     assert_eq!(wb.slot, 0, "Alice's seat, by her token");
+    assert_eq!(wb.version, 2, "the same version as before the restart: a tap a phone queued meanwhile still applies to it");
     let after = parse(&wb.game).unwrap();
     assert_eq!(field(&after, &["players", "0", "date_turn_started"]).as_f64(), Some((T0 + 1_000 + 7_000) as f64),
         "her turn started again at the restore: the 7 s away are not hers");

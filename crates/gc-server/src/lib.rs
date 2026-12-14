@@ -226,13 +226,16 @@ impl Room for Clock {
     fn keep(&self, _p: &Players) -> bool { self.game.is_some() }
 
     /// The previous process saved this clock at `saved_ms`: a running turn starts again now, so the time the server was
-    /// away is not the player's.
+    /// away is not the player's. The version stays: every phone gets the whole game in its Welcome after a restart, and a
+    /// tap a phone queued meanwhile (net.js sends it only onto the version it was made on) still goes.
     fn restored(&mut self, saved_ms: u64, p: &mut Players) {
         let away = p.now_ms().saturating_sub(saved_ms) as f64;
         let Some(mut g) = self.game.clone() else { return };
         let Some(k) = g.running() else { return };
         if let Some(d) = g.players[k].date_turn_started.as_mut() { *d += away; }
+        let (version, expires) = (self.version, self.expires);
         self.set(g);
+        (self.version, self.expires) = (version, expires);
         self.counters.clocks_resumed += 1;
     }
 

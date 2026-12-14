@@ -7,7 +7,8 @@
 //   NOT_FOUND, ROOM_FULL, the server's reason, or UNREACHABLE.
 // - update(game) sends the phone's game after a tap; every phone on the clock, this one too, then gets the server's
 //   version as a patch (patch.js), which `on.update(game, {mine})` hands to the page. A tap while the link is down waits
-//   and goes at the next Welcome (as socket.io buffered it).
+//   and goes at the next Welcome if the clock is still at the version the tap was made on; if another phone moved
+//   meanwhile, the tap would undo that move, so it is dropped (`on.refused(TAP_DROPPED)`) and the page gets the game.
 // - Back after a drop or a restart, the Welcome carries the whole game (`on.update(game, {resync: true})`).
 // - The clock skew: the server's time in the Welcome, then each Pong (a Ping every 15 s also keeps the connection open:
 //   kitten-net closes one quiet for 30 s).
@@ -20,6 +21,7 @@ export const NOT_FOUND = 'Game not found.';
 export const ROOM_FULL = 'Room full.';
 export const UNREACHABLE = 'The server did not answer.';
 export const BAD_VERSION = 'A new version is out.';
+export const TAP_DROPPED = 'The game changed while you were offline. Your tap didn’t go through.';
 export const PING_MS = 15_000;
 
 /** Where a tab keeps its resume token for a clock on a server (sessionStorage: per tab). */
@@ -84,6 +86,7 @@ export class ClockLink {
     this.pending = null; // open()'s promise callbacks until the first Welcome
     /** @type {ClockGame | null} */
     this.waiting = null; // a tap's game while the link was down
+    this.waitingVersion = 0; // the version it was made on
     /** @type {ReturnType<typeof setInterval> | null} */
     this.pinger = null;
     this.pingAt = new Map();
@@ -184,13 +187,16 @@ export class ClockLink {
       const p = this.pending;
       this.pending = null;
       p.resolve(structuredClone(game));
-    } else if (this.waiting !== null) {
+    } else if (this.waiting !== null && this.waitingVersion === w.version) {
       // A tap made while the link was down goes now; its patch brings the page the server's version.
       const g = this.waiting;
       this.waiting = null;
       this.send(g);
     } else {
+      const dropped = this.waiting !== null;
+      this.waiting = null;
       this.on.update?.(structuredClone(game), { resync: true });
+      if (dropped) { this.on.refused?.(TAP_DROPPED); }
     }
   }
 
@@ -209,7 +215,10 @@ export class ClockLink {
   /** The phone's game after a tap. */
   update(game) {
     if (!this.link) { return false; }
-    if (!this.send(game)) { this.waiting = game; }
+    if (!this.send(game)) {
+      this.waiting = game;
+      this.waitingVersion = this.version;
+    }
     return true;
   }
 

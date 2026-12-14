@@ -33,14 +33,30 @@ function memoryStorage() {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } };
 }
 
+/** Real timers, except that while `held` the reconnect waits are kept until `release()` runs them. */
+function holdableTimers() {
+  const kept = [];
+  const t = {
+    held: false,
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => (t.held ? (kept.push(fn), -1) : setTimeout(fn, ms)),
+    clearTimeout: (id) => clearTimeout(id),
+    setInterval: (fn, ms) => { const i = setInterval(fn, ms); i.unref(); return i; },
+    clearInterval: (i) => clearInterval(i),
+    release() { t.held = false; for (const fn of kept.splice(0)) { fn(); } },
+  };
+  return t;
+}
+
 /** A phone: its link, and a queue of what the server told it. */
-function phone(origin) {
+function phone(origin, timers = undefined) {
   const heard = [];
   let wake = null;
   const note = (x) => { heard.push(x); if (wake) { const w = wake; wake = null; w(); } };
   const link = new ClockLink({
-    server: origin, storage: memoryStorage(), timing: { firstRetryMs: 20, jitterMs: 0, maxRetryMs: 50 },
-    on: { update: (g, how) => note({ update: g, ...how }), restarting: () => note({ restarting: true }) },
+    server: origin, storage: memoryStorage(), timing: { firstRetryMs: 20, jitterMs: 0, maxRetryMs: 50 }, timers,
+    on: { update: (g, how) => note({ update: g, ...how }), restarting: () => note({ restarting: true }),
+      refused: (reason) => note({ refused: reason }) },
   });
   /** The next thing heard that `pick` accepts. */
   async function next(pick = () => true) {
@@ -105,15 +121,64 @@ test('a restart: the phones hear it, come back to their seats, and the clock is 
   const g = await a.link.open({ game: twoPlayerGame() });
   await b.link.open({ code: g.join_code });
   const slots = [a.link.slot, b.link.slot];
+  a.link.update(M.startClock(M.clone(g), 0, Date.now(), a.link.skew));
+  const running = (await a.next((x) => x.update)).update;
+  await b.next((x) => x.update);
 
   s.proc.kill('SIGTERM');
   await Promise.all([a.next((x) => x.restarting), b.next((x) => x.restarting)]);
   assert.equal(await s.exited, 0, 'a stop hands the clocks over and exits 0');
+  // Alice taps Next while the server is away: the tap waits, and goes onto the restored clock (still the same version).
+  assert.ok(a.link.update(M.nextPlayer(M.clone(running), Date.now(), a.link.skew)));
   s = await start(dir, s.bind);
-  const [ra, rb] = await Promise.all([a.next((x) => x.resync), b.next((x) => x.resync)]);
+  const [ra, rb] = await Promise.all([a.next((x) => x.mine), b.next((x) => x.update && x.update.players[1].state === 'playing')]);
   assert.equal(ra.update.join_code, g.join_code);
+  assert.equal(ra.update.players[1].state, 'playing', 'her Next went through');
   assert.deepStrictEqual(rb.update.players.map((p) => p.guid), g.players.map((p) => p.guid));
   assert.deepStrictEqual([a.link.slot, b.link.slot], slots, 'back in their seats by their tokens');
   assert.equal(a.link.link.counters.resumes, 1);
+  a.link.close(); b.link.close();
+});
+
+test('a tap made while the link was down goes when nobody else moved meanwhile, and is dropped when someone did', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gc-net-'));
+  const s = await start(dir);
+  t.after(() => { s.proc.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  const timers = holdableTimers();
+  const a = phone(s.origin, timers), b = phone(s.origin);
+  const g = await a.link.open({ game: twoPlayerGame() });
+  await b.link.open({ code: g.join_code });
+  /** Drops Alice's socket and holds her reconnect until `timers.release()`. */
+  const drop = async () => {
+    timers.held = true;
+    const ws = /** @type {WebSocket} */ (a.link.ws);
+    await new Promise((r) => { ws.addEventListener('close', r); ws.close(); });
+    assert.equal(a.link.state, 'reconnecting');
+  };
+
+  // Nobody moves while Alice is away: her tap goes at the Welcome.
+  await drop();
+  assert.ok(a.link.update(M.startClock(M.clone(g), 0, Date.now(), a.link.skew)));
+  timers.release();
+  const mine = await a.next((x) => x.update);
+  assert.equal(mine.mine, true);
+  assert.equal(mine.update.players[0].state, 'playing');
+  await b.next((x) => x.update);
+
+  // Bob moves the turn on while Alice is away; her stale tap would undo it, so it's dropped and she gets his game.
+  await drop();
+  const stale = M.pauseClock(M.clone(mine.update), Date.now(), a.link.skew);
+  a.link.update(stale);
+  assert.ok(b.link.update(M.nextPlayer(M.clone(/** @type {any} */ (b.link.game)), Date.now(), b.link.skew)));
+  const bobs = (await b.next((x) => x.update)).update;
+  timers.release();
+  const back = await a.next((x) => x.update);
+  assert.equal(back.resync, true);
+  assert.deepStrictEqual(back.update, bobs, 'Bob\'s move stands');
+  assert.match((await a.next((x) => x.refused)).refused, /changed/);
+  // The server took nothing from Alice: Bob's next tap is the very next version.
+  b.link.update(M.pauseClock(M.clone(bobs), Date.now(), b.link.skew));
+  await Promise.all([a.next((x) => x.update), b.next((x) => x.update)]);
+  assert.deepStrictEqual([a.link.version, b.link.version], [4, 4], 'made (1), Alice\'s first tap (2), Bob\'s Next (3), his pause (4)');
   a.link.close(); b.link.close();
 });
