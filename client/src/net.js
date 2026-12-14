@@ -6,7 +6,10 @@
 // - open({code}) follows a clock; open({game}) makes one. It resolves with the game at the Welcome, or rejects with
 //   NOT_FOUND, ROOM_FULL, the server's reason, or UNREACHABLE.
 // - update(game) sends the phone's game after a tap; every phone on the clock, this one too, then gets the server's
-//   version as a patch (patch.js), which `on.update(game, {mine})` hands to the page. A tap while the link is down waits
+//   version as a patch (patch.js), which `on.update(game, {mine})` hands to the page. Each Update names the version it
+//   was made on, and the server refuses one made on an older version (another phone moved first: `on.refused(reason)`,
+//   and the other phone's patch brings the page the game). A tap made while this phone's last one is still on its way
+//   waits for that one's patch and goes onto it (a quick double tap is two moves). A tap while the link is down waits
 //   and goes at the next Welcome if the clock is still at the version the tap was made on; if another phone moved
 //   meanwhile, the tap would undo that move, so it is dropped (`on.refused(TAP_DROPPED)`) and the page gets the game.
 // - Back after a drop or a restart, the Welcome carries the whole game (`on.update(game, {resync: true})`).
@@ -85,8 +88,10 @@ export class ClockLink {
     /** @type {{resolve: (game: PublicGame) => void, reject: (error: Error) => void} | null} */
     this.pending = null; // open()'s promise callbacks until the first Welcome
     /** @type {ClockGame | null} */
-    this.waiting = null; // a tap's game while the link was down
-    this.waitingVersion = 0; // the version it was made on
+    this.waiting = null; // the next tap's game, not sent yet (the link was down, or the last tap is on its way)
+    this.waitingVersion = 0; // the version it is to go onto
+    /** @type {{game: ClockGame, base: number} | null} */
+    this.sent = null; // the tap on its way: its game and the version it was made on, until its patch or a refusal
     /** @type {ReturnType<typeof setInterval> | null} */
     this.pinger = null;
     this.pingAt = new Map();
@@ -157,6 +162,9 @@ export class ClockLink {
       }
       case 'Refused':
         if (this.pending) { this.refuse('refused'); return this.fail(m.reason); }
+        // The tap on its way was refused: one made after it, onto it, goes nowhere either.
+        this.sent = null;
+        this.waiting = null;
         return this.on.refused?.(m.reason);
       case 'NoGame': this.refuse('no-game'); return this.fail(NOT_FOUND);
       case 'Full': this.refuse('full'); return this.fail(ROOM_FULL);
@@ -187,11 +195,18 @@ export class ClockLink {
       const p = this.pending;
       this.pending = null;
       p.resolve(structuredClone(game));
-    } else if (this.waiting !== null && this.waitingVersion === w.version) {
+      return;
+    }
+    // A tap on its way when the link dropped: if the clock is still at its version, it never arrived, and it goes again
+    // (or the tap after it, which holds both). Otherwise it landed or another phone moved (the Welcome can't say which):
+    // the Welcome is the game, and a tap made after it is dropped rather than risk undoing another phone's move.
+    const sent = this.sent;
+    this.sent = null;
+    if (sent && sent.base === w.version) { this.waiting ??= sent.game; this.waitingVersion = w.version; }
+    else if (sent) { this.waitingVersion = -1; }
+    if (this.waiting !== null && this.waitingVersion === w.version) {
       // A tap made while the link was down goes now; its patch brings the page the server's version.
-      const g = this.waiting;
-      this.waiting = null;
-      this.send(g);
+      this.flush();
     } else {
       const dropped = this.waiting !== null;
       this.waiting = null;
@@ -209,20 +224,32 @@ export class ClockLink {
     this.version = p.version;
     const game = /** @type {PublicGame} */ (mergePatch(this.game, JSON.parse(p.patch)));
     this.game = game;
-    this.on.update?.(structuredClone(game), { mine: p.by === this.slot });
+    const mine = p.by === this.slot;
+    this.on.update?.(structuredClone(game), { mine });
+    // This phone's tap landed: the one made meanwhile goes onto it.
+    if (mine && this.sent) { this.sent = null; this.flush(); }
   }
 
-  /** The phone's game after a tap. */
+  /** The phone's game after a tap: sent now, or after the tap on its way lands, or at the next Welcome. */
   update(game) {
     if (!this.link) { return false; }
-    if (!this.send(game)) {
-      this.waiting = game;
-      this.waitingVersion = this.version;
-    }
+    // A second tap before the first is answered goes onto the version the first will make.
+    if (this.waiting === null) { this.waitingVersion = this.sent ? this.sent.base + 1 : this.version; }
+    this.waiting = game;
+    this.flush();
     return true;
   }
 
-  send(game) { return !!this.link?.send(bytes({ type: 'Update', game: JSON.stringify(game) })); }
+  /** Sends the waiting tap if nothing is on its way and the clock is at the version it is to go onto. */
+  flush() {
+    const game = this.waiting;
+    if (game === null || this.sent !== null || this.waitingVersion !== this.version) { return; }
+    const base = this.version;
+    if (this.link?.send(bytes({ type: 'Update', game: JSON.stringify(game), base }))) {
+      this.waiting = null;
+      this.sent = { game, base };
+    }
+  }
 
   ping() {
     const id = this.nextPing++;
@@ -246,6 +273,7 @@ export class ClockLink {
     this.link = null;
     this.ws = null;
     this.waiting = null;
+    this.sent = null;
     this.fail(UNREACHABLE);
   }
 }

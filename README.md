@@ -9,8 +9,9 @@ See the live version at http://gmclk.com or http://gentlemans-clock.com.
 
 - `crates/gc-server/`: the realtime server, in Rust on kitten's room host (`kitten/crates/kitten-net`, from the
   submodule at `kitten/`: `git submodule update --init`). Each public clock is a room with a five-character code; the
-  server checks every update (`game.rs`, the 2013 turn rules), stamps the turn on its clock and sends every phone the
-  change as a JSON merge patch (`lib.rs`). `GET /health`, kitten's metrics at `GET /metrics` for direct loopback
+  server checks every update (`game.rs`, the 2013 turn rules), stamps the turn on its clock (a phone's new stamp for a
+  running turn is kept within 5 s of it), refuses an update made on an older version than the clock's (another phone
+  moved first), and sends every phone the change as a JSON merge patch (`lib.rs`). `GET /health`, kitten's metrics at `GET /metrics` for direct loopback
   requests, and kitten's smooth restarts. Event-driven: it wakes only for a message or a clock's expiry, so an idle
   server uses no CPU. `src/bin/bots.rs` is its capacity run (kitten's bots harness).
 - `wire.schema.json`: the messages between page and server (kitten-wire); `pnpm run wire` writes

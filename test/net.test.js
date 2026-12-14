@@ -182,3 +182,30 @@ test('a tap made while the link was down goes when nobody else moved meanwhile, 
   assert.deepStrictEqual([a.link.version, b.link.version], [4, 4], 'made (1), Alice\'s first tap (2), Bob\'s Next (3), his pause (4)');
   a.link.close(); b.link.close();
 });
+
+test('a phone\'s own double tap goes as two moves; two phones tapping at once, the later is refused and the first stands', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gc-net-'));
+  const s = await start(dir);
+  t.after(() => { s.proc.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  const a = phone(s.origin), b = phone(s.origin);
+  const g = await a.link.open({ game: twoPlayerGame() });
+  await b.link.open({ code: g.join_code });
+
+  // Alice taps Start then Next before her first patch comes back: the second waits for it and goes onto it.
+  const started = M.startClock(M.clone(g), 0, Date.now(), a.link.skew);
+  a.link.update(started);
+  a.link.update(M.nextPlayer(M.clone(started), Date.now(), a.link.skew));
+  await a.next((x) => x.update && x.update.players[1].state === 'playing');
+  assert.equal(a.link.version, 3, 'made (1), Start (2), Next (3)');
+
+  // Both tap on version 3 before either hears the other: one goes, the other is refused, and nothing is undone.
+  await b.next(() => b.link.version === 3);
+  b.link.update(M.pauseClock(M.clone(/** @type {any} */ (b.link.game)), Date.now(), b.link.skew));
+  a.link.update(M.nextPlayer(M.clone(/** @type {any} */ (a.link.game)), Date.now(), a.link.skew));
+  const refused = await Promise.race([a.next((x) => x.refused).then((x) => ['a', x.refused]), b.next((x) => x.refused).then((x) => ['b', x.refused])]);
+  assert.match(refused[1], /Another phone/);
+  await Promise.all([a.next((x) => x.update && a.link.version === 4), b.next((x) => x.update && b.link.version === 4)]);
+  assert.deepStrictEqual(a.link.game, b.link.game);
+  assert.equal(a.link.version, 4, 'one of the two taps, not both');
+  a.link.close(); b.link.close();
+});

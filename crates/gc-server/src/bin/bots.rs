@@ -68,7 +68,7 @@ impl Bot for Phone {
         // The phone whose player is on the clock taps (phone 0 starts it); the others watch.
         let mine = match self.active() { Some(k) => n > 0 && k == self.player, None => self.player == 0 };
         if !mine { return; }
-        out.push(bytes(wire::Msg::Update(wire::Update { game: self.next().to_string() })));
+        out.push(bytes(wire::Msg::Update(wire::Update { game: self.next().to_string(), base: self.version })));
     }
     fn receive(&mut self, m: &[u8], probes: &mut Probes) {
         match wire::Msg::decode(m) {

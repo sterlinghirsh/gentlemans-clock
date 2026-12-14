@@ -14,7 +14,7 @@ use kitten_wire::json::{parse, Value};
 const T0: u64 = 1_800_000_000_000;
 const DAY: u64 = 86_400_000;
 
-struct Host { r: Rooms<Clock>, clock: HostClock, rx: Vec<(u64, Receiver<Out>)> }
+struct Host { r: Rooms<Clock>, clock: HostClock, rx: Vec<(u64, Receiver<Out>)>, code: String }
 
 /// What a phone got: the messages decoded, and whether its connection was closed.
 type Got = (Vec<wire::Msg>, bool);
@@ -24,17 +24,22 @@ impl Host {
         let clock = HostClock::held(T0);
         let mut r = Rooms::held(config(), clock.clone(), 7);
         r.shared = Server { build: "b1".into() };
-        Host { r, clock, rx: vec![] }
+        Host { r, clock, rx: vec![], code: String::new() }
     }
     fn hello(&mut self, id: u64, token: &str, room: &str, game: &str) -> Got {
         let (tx, rx) = sync_channel(4096);
         self.r.on_open(Peer::detached(id, tx), &ConnInfo { id, addr: "127.0.0.1".parse().unwrap(), path: "/ws".into(), origin: None, proxied: false });
         self.rx.push((id, rx));
         self.send(id, wire::Msg::Hello(wire::Hello { schema: wire::SCHEMA_HASH, token: token.into(), room: room.into(), game: game.into() }));
-        self.got(id)
+        let got = self.got(id);
+        if let Some(wire::Msg::Welcome(w)) = got.0.first() { self.code = w.code.to_uppercase(); }
+        got
     }
     fn send(&mut self, id: u64, m: wire::Msg) { self.r.on_message(id, &bytes(m)); }
-    fn update(&mut self, id: u64, game: &Value) { self.send(id, wire::Msg::Update(wire::Update { game: game.to_string() })); }
+    /// A tap made on the clock's current version (the page sends the version it saw).
+    fn update(&mut self, id: u64, game: &Value) { let base = self.version(); self.update_on(id, game, base); }
+    fn update_on(&mut self, id: u64, game: &Value, base: u32) { self.send(id, wire::Msg::Update(wire::Update { game: game.to_string(), base })); }
+    fn version(&self) -> u32 { self.r.room(&self.code).map_or(0, Clock::version) }
     fn got(&self, id: u64) -> Got {
         let rx = &self.rx.iter().rev().find(|(i, _)| *i == id).unwrap().1;
         let (mut msgs, mut closed) = (vec![], false);
@@ -184,7 +189,8 @@ fn a_code_nobody_made_is_no_game_and_bad_games_are_refused_with_the_reason_the_p
     // An update the server won't take goes back to its sender only, and the clock stays as it was.
     let w = welcome(&h.hello(6, "", "", &new_game(2))).clone();
     welcome(&h.hello(7, "", &w.code, ""));
-    h.send(6, wire::Msg::Update(wire::Update { game: new_game(SEATS as usize + 1) }));
+    let base = h.version();
+    h.send(6, wire::Msg::Update(wire::Update { game: new_game(SEATS as usize + 1), base }));
     assert_eq!(h.got(6), (vec![wire::Msg::Refused(wire::Refused { reason: "Invalid players.".into() })], false));
     assert_eq!(h.got(7), (vec![], false));
     assert_eq!(h.r.room(&w.code.to_uppercase()).unwrap().version(), 1);
@@ -310,4 +316,21 @@ fn fifty_idle_phones_cost_no_wakes_a_running_turn_none_either_and_a_tap_is_one_f
     assert_eq!(h.r.timer_wakes(3_600_000), 1);
     assert_eq!(frames(&h), 0, "the expiry checks send nothing");
     assert_eq!(h.r.counters.room_ticks, 0, "a clock never ticks");
+}
+
+#[test]
+fn two_taps_in_one_round_trip_the_second_on_a_stale_version_is_refused_and_the_first_stands() {
+    let mut h = Host::new();
+    let w = welcome(&h.hello(1, "", "", &new_game(2))).clone();
+    welcome(&h.hello(2, "", &w.code, ""));
+    let game = parse(&w.game).unwrap();
+    // Alice and Bob both tap on version 1, before either hears the other.
+    h.update_on(1, &start_turn(&game, 0, T0 as f64), 1);
+    h.update_on(2, &start_turn(&game, 1, T0 as f64), 1);
+    assert_eq!(patch(&h.got(1)).0, 2);
+    let bob = h.got(2);
+    assert!(matches!(bob.0.as_slice(), [wire::Msg::Patch(p), wire::Msg::Refused(r)] if p.version == 2 && r.reason.contains("Another phone")), "{:?}", bob.0);
+    let c = h.r.room(&h.code).unwrap();
+    assert_eq!((c.version(), c.game().unwrap().running()), (2, Some(0)), "Alice's tap stands");
+    assert_eq!(h.r.totals().stale, 1);
 }

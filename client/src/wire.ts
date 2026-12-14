@@ -4,14 +4,14 @@ import { BitReader, BitWriter, ByteReader, ByteWriter, decodeRecord, dequantizeQ
 
 export const SCHEMA_VERSION = 1;
 /** FNV-1a of the schema; Hello and Welcome carry it, so both ends speak the same layout. */
-export const SCHEMA_HASH = 0xc3c4fd1c;
+export const SCHEMA_HASH = 0x56746935;
 
 // ---- control messages ----
 export const MSG_ID = {Hello: 1, Update: 2, Ping: 3, Welcome: 32, Patch: 33, Refused: 34, NoGame: 35, Full: 36, BadVersion: 37, Restarting: 38, Pong: 39} as const;
 /** Message 1 (client to server). */
 export interface HelloMsg { readonly type: 'Hello'; schema: number; token: string; room: string; game: string; }
 /** Message 2 (client to server). */
-export interface UpdateMsg { readonly type: 'Update'; game: string; }
+export interface UpdateMsg { readonly type: 'Update'; game: string; base: number; }
 /** Message 3 (client to server). */
 export interface PingMsg { readonly type: 'Ping'; id: number; }
 /** Message 32 (server to client). */
@@ -36,7 +36,7 @@ export interface UnknownMsg { readonly type: 'Unknown'; id: number }
 export function encodeMsg(m: Msg, w: ByteWriter = new ByteWriter()): ByteWriter {
   switch (m.type) {
     case 'Hello': w.var(1); w.var(m.schema); w.string(m.token); w.string(m.room); w.string(m.game); break;
-    case 'Update': w.var(2); w.string(m.game); break;
+    case 'Update': w.var(2); w.string(m.game); w.var(m.base); break;
     case 'Ping': w.var(3); w.var(m.id); break;
     case 'Welcome': w.var(32); w.u8(m.slot); w.string(m.token); w.string(m.code); w.f64(m.now); w.string(m.build); w.var(m.version); w.string(m.game); break;
     case 'Patch': w.var(33); w.var(m.version); w.u8(m.by); w.string(m.patch); break;
@@ -54,7 +54,7 @@ export function decodeMsg(bytes: Uint8Array, start = 0): Msg | UnknownMsg {
   const id = r.var();
   switch (id) {
     case 1: return {type: 'Hello', schema: r.var(), token: r.string(), room: r.string(), game: r.string()};
-    case 2: return {type: 'Update', game: r.string()};
+    case 2: return {type: 'Update', game: r.string(), base: r.var()};
     case 3: return {type: 'Ping', id: r.var()};
     case 32: return {type: 'Welcome', slot: r.u8(), token: r.string(), code: r.string(), now: r.f64(), build: r.string(), version: r.var(), game: r.string()};
     case 33: return {type: 'Patch', version: r.var(), by: r.u8(), patch: r.string()};

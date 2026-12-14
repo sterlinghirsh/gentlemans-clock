@@ -89,6 +89,8 @@ kitten_net::counters! {
         /// to follow (a clock that expired while a seat was still held).
         updates: u64,
         refused: u64,
+        /// Updates refused because they were made on an older version (another phone moved first).
+        stale: u64,
         no_game: u64,
         /// Patches sent (one per phone), their bytes, and the welcomes' bytes (the whole game).
         patches: u64,
@@ -101,6 +103,9 @@ kitten_net::counters! {
         clocks_resumed: u64,
     }
 }
+
+/// The reason for an update made on an older version (the page shows it).
+pub const STALE: &str = "Another phone moved first. Your tap didn’t go through.";
 
 /// One public clock.
 pub struct Clock {
@@ -136,9 +141,14 @@ impl Clock {
         self.counters.refused += 1;
     }
 
-    /// A phone's update: checked, the turn rules applied, and one patch to every phone.
-    fn update(&mut self, slot: u32, text: &str, p: &mut Players) {
+    /// A phone's update, made on version `base`: checked, the turn rules applied, and one patch to every phone. An update
+    /// on an older version is refused: another phone moved since, and the whole game it carries would undo that move.
+    fn update(&mut self, slot: u32, text: &str, base: u32, p: &mut Players) {
         let Some(stored) = &self.game else { return self.refuse(slot, "Game not found.", p) };
+        if base != self.version {
+            self.counters.stale += 1;
+            return self.refuse(slot, STALE, p);
+        }
         let mut g = match game::parse(text) { Ok(g) => g, Err(e) => return self.refuse(slot, e, p) };
         let now = p.now_ms() as f64;
         game::turn_rules(stored, &mut g, now);
@@ -200,7 +210,7 @@ impl Room for Clock {
 
     fn message(&mut self, slot: u32, msg: &[u8], p: &mut Players, _s: &mut Server) -> bool {
         match wire::Msg::decode(msg) {
-            Ok(wire::Msg::Update(u)) => { self.update(slot, &u.game, p); true }
+            Ok(wire::Msg::Update(u)) => { self.update(slot, &u.game, u.base, p); true }
             _ => false,
         }
     }

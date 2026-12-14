@@ -5,7 +5,7 @@ use kitten_wire::*;
 
 pub const SCHEMA_VERSION: u32 = 1;
 /// FNV-1a of the schema; Hello and Welcome carry it, so both ends speak the same layout.
-pub const SCHEMA_HASH: u32 = 0xc3c4fd1c;
+pub const SCHEMA_HASH: u32 = 0x56746935;
 
 // ---- control messages ----
 /// Message 1 (client to server).
@@ -20,6 +20,7 @@ pub struct Hello {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Update {
     pub game: String,
+    pub base: u32,
 }
 /// Message 3 (client to server).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -109,7 +110,7 @@ impl Msg {
         put_var(out, self.id());
         match self {
             Msg::Hello(m) => { put_var(out, m.schema); put_str(out, &m.token); put_str(out, &m.room); put_str(out, &m.game); }
-            Msg::Update(m) => { put_str(out, &m.game); }
+            Msg::Update(m) => { put_str(out, &m.game); put_var(out, m.base); }
             Msg::Ping(m) => { put_var(out, m.id); }
             Msg::Welcome(m) => { out.push(m.slot); put_str(out, &m.token); put_str(out, &m.code); put_f64(out, m.now); put_str(out, &m.build); put_var(out, m.version); put_str(out, &m.game); }
             Msg::Patch(m) => { put_var(out, m.version); out.push(m.by); put_str(out, &m.patch); }
@@ -127,7 +128,7 @@ impl Msg {
         let t = r.var()?;
         Ok(match t {
             1 => Msg::Hello(Hello { schema: r.var()?, token: r.string()?, room: r.string()?, game: r.string()? }),
-            2 => Msg::Update(Update { game: r.string()? }),
+            2 => Msg::Update(Update { game: r.string()?, base: r.var()? }),
             3 => Msg::Ping(Ping { id: r.var()? }),
             32 => Msg::Welcome(Welcome { slot: r.u8()?, token: r.string()?, code: r.string()?, now: r.f64()?, build: r.string()?, version: r.var()?, game: r.string()? }),
             33 => Msg::Patch(Patch { version: r.var()?, by: r.u8()?, patch: r.string()? }),

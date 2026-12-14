@@ -96,10 +96,15 @@ pub fn parse_stored(text: &str) -> Result<Game, String> {
     Ok(g)
 }
 
+/// How far a running turn's new start from a phone may sit before the server's clock (ms): the phone stamps with its
+/// skew estimate when it edits a running player's time, and the update takes a round trip to arrive.
+pub const STAMP_SLACK_MS: f64 = 5_000.0;
+
 /// The 2013 server's turn rules on an update (`new`, checked) against the clock as it was (`stored`), at `now` (ms):
 /// matched by guid (the 2013 server matched by position, so moving or removing a player restarted a running turn), a
 /// new player starts waiting at zero; a turn that starts or resumes is stamped with the server's clock; a turn that ends
-/// is reset; no players pauses the clock.
+/// is reset; a running turn's start that a phone changed is kept within `STAMP_SLACK_MS` before the server's clock (an
+/// old or future stamp would hand the player time or take it); no players pauses the clock.
 pub fn turn_rules(stored: &Game, new: &mut Game, now: f64) {
     let paused = new.state == "paused";
     for p in new.players.iter_mut() {
@@ -117,6 +122,10 @@ pub fn turn_rules(stored: &Game, new: &mut Game, now: f64) {
         } else if db.date_turn_started.is_some() && db.state == "playing" && p.state == "waiting" {
             p.turn_time_used = 0.0;
             p.date_turn_started = None;
+        } else if let (Some(d), "playing", "playing") = (p.date_turn_started, p.state, db.state) {
+            if db.date_turn_started.is_some() && p.date_turn_started != db.date_turn_started {
+                p.date_turn_started = Some(d.clamp(now - STAMP_SLACK_MS, now));
+            }
         }
     }
     if new.players.is_empty() { new.state = "paused"; }
@@ -217,6 +226,21 @@ mod tests {
         let mut resumed = two("active", r#""state":"waiting""#, r#""state":"playing","turn_time_used":1.5,"date_turn_started":1000"#);
         turn_rules(&stored, &mut resumed, 9000.0);
         assert_eq!((resumed.players[1].date_turn_started, resumed.players[1].turn_time_used), (Some(9000.0), 1.5));
+    }
+
+    #[test]
+    fn a_running_turns_start_from_a_phone_is_kept_near_the_servers_clock() {
+        // Bob's turn runs from 1000. A phone that edits his time stamps the turn again with its own clock.
+        let stored = two("active", r#""state":"waiting""#, r#""state":"playing","date_turn_started":1000"#);
+        let at = |d: f64| {
+            let mut g = two("active", r#""state":"waiting""#, &format!(r#""state":"playing","date_turn_started":{d}"#));
+            turn_rules(&stored, &mut g, 60_000.0);
+            g.players[1].date_turn_started
+        };
+        assert_eq!(at(1000.0), Some(1000.0), "an unchanged start is the server's own");
+        assert_eq!(at(58_500.0), Some(58_500.0), "a fresh stamp within the slack stands");
+        assert_eq!(at(2.0), Some(60_000.0 - STAMP_SLACK_MS), "a stamp from long ago can't hand the player back time");
+        assert_eq!(at(9e14), Some(60_000.0), "nor can one from the future");
     }
 
     #[test]
